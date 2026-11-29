@@ -73,7 +73,18 @@ FORMA='SELECT c.short_name AS "турнир",
        count(*) AS "строк в таблице",
        count(*) FILTER (WHERE s.form IS NOT NULL AND length(s.form) > 0)
            AS "форма от источника",
-       count(*) FILTER (WHERE s.team_external_id IS NULL) AS "строк без номера команды",
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM matches m
+            WHERE m.competition_id = s.competition_id AND m.status = $$FINISHED$$
+              AND m.home_score IS NOT NULL
+              AND (m.home_team_id = s.team_external_id
+                   OR m.away_team_id = s.team_external_id))) AS "найдём по номеру",
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM matches m
+            WHERE m.competition_id = s.competition_id AND m.status = $$FINISHED$$
+              AND m.home_score IS NOT NULL
+              AND (m.home_team = s.team_name
+                   OR m.away_team = s.team_name))) AS "находили по названию",
        (SELECT count(*) FROM matches m
          WHERE m.competition_id = c.id AND m.status = $$FINISHED$$
            AND m.home_score IS NOT NULL) AS "наших сыгранных матчей"

@@ -42,7 +42,15 @@ public class AuthController {
     public record BadgeRequest(@Size(max = 16) String badge) {
     }
 
-    public record BadgesResponse(List<String> badges, String mine) {
+    /**
+     * badges — тот же набор одним списком: старое приложение разделов не знает.
+     * groups — он же, разложенный по смыслу, для нового экрана выбора.
+     */
+    public record BadgesResponse(List<String> badges, String mine, List<Badges.Group> groups) {
+
+        public BadgesResponse(List<String> badges, String mine) {
+            this(badges, mine, Badges.GROUPS);
+        }
     }
 
     public record ChangePasswordRequest(@NotBlank String currentPassword,

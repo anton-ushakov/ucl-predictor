@@ -80,6 +80,7 @@ public class RoundService {
     private final com.example.predictor.repository.HeadToHeadRepository headToHead;
     private final com.example.predictor.feed.TeamFormService teamForm;
     private final SeasonService seasons;
+    private final com.example.predictor.repository.GroupSeasonRepository seasonRepository;
 
     public RoundService(GroupAccess access, RulesService rulesService,
                         PredictionRepository predictions, RoundResultRepository results,
@@ -92,7 +93,9 @@ public class RoundService {
                         com.example.predictor.repository.StandingRowRepository standingRows,
                         com.example.predictor.repository.HeadToHeadRepository headToHead,
                         com.example.predictor.feed.TeamFormService teamForm,
-                        SeasonService seasons) {
+                        SeasonService seasons,
+                        com.example.predictor.repository.GroupSeasonRepository seasonRepository) {
+        this.seasonRepository = seasonRepository;
         this.seasons = seasons;
         this.teamForm = teamForm;
         this.groupRounds = groupRounds;
@@ -121,13 +124,11 @@ public class RoundService {
         FriendGroup group = ms.group();
         // собирать тур может не каждый: без этого права кнопка выбора матчей не нужна
         boolean canSelect = GroupAccess.canSelectMatches(ms);
-        // Сыгранные туры остаются в списке весь сезон: он для того и собран по месяцам.
-        // Раньше показывались только последние недели, и тур постарше просто исчезал —
-        // вместе с возможностью открыть его и пересчитать итоги.
-        LocalDate from = seasons.rangeOf(groupId, null).from();
-        if (from == null) {
-            from = LocalDate.of(2000, 1, 1);
-        }
+        // Сыгранные туры остаются в списке навсегда: в приложении они разложены по
+        // сезонам, текущий открыт, прошлые — под кнопкой. Прятать их на сервере незачем.
+        LocalDate from = LocalDate.of(2000, 1, 1);
+        List<com.example.predictor.domain.GroupSeason> groupSeasons =
+                seasonRepository.findByGroupIdOrderByStartWeekAsc(groupId);
         LocalDate to = time.lastPredictableWeek();
         // туры ищем по ключам: у второго тура недели ключ — день после понедельника
         LocalDate keysTo = time.lastRoundKey();
@@ -227,7 +228,9 @@ public class RoundService {
                     !week.isBefore(time.currentWeek()) && !week.isAfter(to.plusDays(6)),
                     ready, memberList.size(), canSelect,
                     titles.get(week), lastKickoff,
-                    friendly.contains(week), competitions, winnerOf(winners.get(week))));
+                    friendly.contains(week), competitions, winnerOf(winners.get(week)),
+                    Seasons.of(seasonDay(week, e.getValue().get(0).getKickoffAt()),
+                            groupSeasons)));
         }
 
         // Пустые туры показываются только тому, кто собирает состав: ему нужно место, куда
@@ -238,7 +241,8 @@ public class RoundService {
                 if (!byWeek.containsKey(week)) {
                     list.add(new RoundSummary(week, RoundStatus.UPCOMING, 0, 0, 0, null, true,
                             0, memberList.size(), canSelect, titles.get(week), null,
-                            friendly.contains(week), List.of(), null));
+                            friendly.contains(week), List.of(), null,
+                            Seasons.of(week, groupSeasons)));
                 }
             }
         }
@@ -248,6 +252,11 @@ public class RoundService {
         LocalDate current = time.currentWeek();
         list.sort(Comparator.comparingLong((RoundSummary r) -> distanceKey(r.week(), current)));
         return list;
+    }
+
+    /** По какому дню определяем сезон тура: по первому матчу, а если матчей нет — по ключу. */
+    private LocalDate seasonDay(LocalDate key, java.time.Instant firstKickoff) {
+        return firstKickoff == null ? key : LocalDate.ofInstant(firstKickoff, time.zone());
     }
 
     /** Победитель тура одной строкой: обычно один, но при равенстве баллов бывает и двое. */
@@ -390,7 +399,8 @@ public class RoundService {
                     counted ? m.scoreHome(info.basis()) : null, counted ? m.scoreAway(info.basis()) : null,
                     m.getLiveHome(), m.getLiveAway(),
                     detail, summaryOf(forMatch, mine, visible), info.kind().name(), decision, isOpen, locked, forMatch.size(), memberList.size(), myView, visible, others,
-                    forms.get(m.getHomeTeam()), forms.get(m.getAwayTeam()),
+                    forms.get(formKey(competitionId(m), m.getHomeTeam())),
+                    forms.get(formKey(competitionId(m), m.getAwayTeam())),
                     headToHeadOf(h2h.get(m.getId()))));
         }
 
@@ -687,36 +697,57 @@ public class RoundService {
         return result;
     }
 
-    /** Форма команд из турнирных таблиц: название команды → «В В Н П В». */
+    /**
+     * Форма команд перед матчем: ключ — турнир и название команды.
+     *
+     * Турнир в ключе не для порядка: в туре бывают матчи и Лиги чемпионов, и чемпионата, а
+     * форма у команды в них разная. Показать рядом с матчем Лиги чемпионов форму из
+     * чемпионата значило бы соврать — и наоборот.
+     */
     private Map<String, String> formsOf(List<FootballMatch> weekMatches) {
-        Set<Long> competitionIds = new HashSet<>();
+        Map<String, String> forms = new HashMap<>();
+        Map<Long, Set<String>> teamsOf = new LinkedHashMap<>();
         for (FootballMatch m : weekMatches) {
-            if (m.getCompetition() != null) {
-                competitionIds.add(m.getCompetition().getId());
+            if (m.getCompetition() == null) {
+                continue;
+            }
+            Set<String> teams = teamsOf.computeIfAbsent(m.getCompetition().getId(),
+                    k -> new java.util.LinkedHashSet<>());
+            teams.add(m.getHomeTeam());
+            teams.add(m.getAwayTeam());
+        }
+        if (teamsOf.isEmpty()) {
+            return forms;
+        }
+        // что прислал источник вместе с таблицей турнира
+        for (com.example.predictor.domain.StandingRowEntity row
+                : standingRows.findByCompetitionIdIn(new ArrayList<>(teamsOf.keySet()))) {
+            String form = com.example.predictor.feed.StandingsService.form(row.getForm());
+            if (form != null) {
+                forms.put(formKey(row.getCompetitionId(), row.getTeamName()), form);
             }
         }
-        Map<String, String> forms = new HashMap<>();
-        if (!competitionIds.isEmpty()) {
-            for (com.example.predictor.domain.StandingRowEntity row
-                    : standingRows.findByCompetitionIdIn(new ArrayList<>(competitionIds))) {
-                String form = com.example.predictor.feed.StandingsService.form(row.getForm());
-                if (form != null) {
-                    forms.put(row.getTeamName(), form);
+        // чего не прислал, считаем сами — по матчам того же турнира
+        for (Map.Entry<Long, Set<String>> e : teamsOf.entrySet()) {
+            Set<String> missing = new java.util.LinkedHashSet<>();
+            for (String team : e.getValue()) {
+                if (!forms.containsKey(formKey(e.getKey(), team))) {
+                    missing.add(team);
                 }
             }
-        }
-        // чего источник не прислал, считаем сами по сыгранным матчам
-        Set<String> missing = new java.util.LinkedHashSet<>();
-        for (FootballMatch m : weekMatches) {
-            if (!forms.containsKey(m.getHomeTeam())) {
-                missing.add(m.getHomeTeam());
-            }
-            if (!forms.containsKey(m.getAwayTeam())) {
-                missing.add(m.getAwayTeam());
+            for (Map.Entry<String, String> own : teamForm.formOf(missing, e.getKey()).entrySet()) {
+                forms.put(formKey(e.getKey(), own.getKey()), own.getValue());
             }
         }
-        forms.putAll(teamForm.formOf(missing));
         return forms;
+    }
+
+    private static Long competitionId(FootballMatch m) {
+        return m.getCompetition() == null ? null : m.getCompetition().getId();
+    }
+
+    private static String formKey(Long competitionId, String team) {
+        return competitionId + "\u0000" + team;
     }
 
     private static RoundDtos.HeadToHeadView headToHeadOf(

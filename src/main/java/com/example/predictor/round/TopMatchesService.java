@@ -17,11 +17,14 @@ import com.example.predictor.repository.GroupMemberRepository;
 import com.example.predictor.repository.MatchRepository;
 import com.example.predictor.repository.RoundMatchRepository;
 import com.example.predictor.repository.StandingRowRepository;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -56,6 +59,13 @@ public class TopMatchesService {
     /** Название тура с подборкой. */
     static final String TITLE = "Топ-матчи";
 
+    /**
+     * На сколько дней могут разойтись начала туров разных чемпионатов, чтобы считать их
+     * одним туром подборки. Два дня — это пятница-воскресенье: выходные собираются вместе,
+     * а туры середины недели остаются отдельными.
+     */
+    static final int MERGE_DAYS = 2;
+
     private final FriendGroupRepository groups;
     private final GroupMemberRepository members;
     private final CompetitionRepository competitions;
@@ -88,13 +98,30 @@ public class TopMatchesService {
     /** Проходит по группам, у которых подборка включена. Возвращает число добавленных матчей. */
     @Transactional
     public int run() {
-        int added = 0;
+        List<FriendGroup> wanting = new ArrayList<>();
         for (FriendGroup group : groups.findAll()) {
-            if (!group.isTopMatches()) {
-                continue;
+            if (group.isTopMatches()) {
+                wanting.add(group);
             }
+        }
+        if (wanting.isEmpty()) {
+            return 0;
+        }
+        List<Bundle> bundles = bundles();
+        if (bundles.isEmpty()) {
+            // Почему пусто — видно только здесь, поэтому говорим вслух: без этого
+            // выключенная таблица чемпионата выглядит как сломанная подборка.
+            log.info("Топ-матчи: подходящих матчей нет. {}", why());
+            return 0;
+        }
+        for (Bundle bundle : bundles) {
+            log.info("Топ-матчи: тур {} — матчей {}, с {}", bundle.sourceKey(),
+                    bundle.picks().size(), bundle.anchor());
+        }
+        int added = 0;
+        for (FriendGroup group : wanting) {
             try {
-                added += apply(group);
+                added += apply(group, bundles);
             } catch (RuntimeException e) {
                 log.warn("Топ-матчи группы {} не собрались: {}", group.getId(), e.getMessage());
             }
@@ -105,36 +132,155 @@ public class TopMatchesService {
         return added;
     }
 
+    /** Почему подборка пуста: чаще всего нет таблицы чемпионата или правило никого не прошло. */
+    private String why() {
+        List<String> noTable = new ArrayList<>();
+        int candidates = 0;
+        for (Competition competition : competitions.findByEnabledTrueOrderBySortOrderAscNameAsc()) {
+            if (competition.getCode() == null || !LEAGUES.contains(competition.getCode())) {
+                continue;
+            }
+            if (placesOf(competition.getId()).isEmpty()) {
+                noTable.add(competition.getCode());
+            } else {
+                candidates++;
+            }
+        }
+        if (!noTable.isEmpty()) {
+            return "нет таблиц турниров: " + String.join(", ", noTable)
+                    + " — без них сумму мест не посчитать";
+        }
+        if (candidates == 0) {
+            return "ни один из пяти чемпионатов не включён в турнирах";
+        }
+        return "таблицы есть, но ни в одной паре сумма мест не укладывается в "
+                + MAX_PLACES_SUM;
+    }
+
     /** Собирает подборку для одной группы. */
     @Transactional
     public int apply(FriendGroup group) {
+        return apply(group, bundles());
+    }
+
+    private int apply(FriendGroup group, List<Bundle> bundles) {
         Long ownerId = ownerOf(group.getId());
         if (ownerId == null) {
             return 0;
         }
         Instant now = Instant.now();
         int added = 0;
-        for (Pick pick : picks()) {
-            FootballMatch m = pick.match();
-            if (selection.findByGroupIdAndMatchId(group.getId(), m.getId()).isPresent()) {
-                continue;
+        for (Bundle bundle : bundles) {
+            GroupRound round = autoRounds.findOrCreate(group.getId(), bundle.sourceKey(), TITLE,
+                    bundle.anchor(), ownerId, now);
+            for (Pick pick : bundle.picks()) {
+                FootballMatch m = pick.match();
+                if (selection.findByGroupIdAndMatchId(group.getId(), m.getId()).isPresent()) {
+                    continue;
+                }
+                Instant lockAt = rulesService.rulesFor(group, round.getRoundKey())
+                        .lockAt(m.getKickoffAt());
+                if (RevealPolicy.locked(now, lockAt, m.getStatus())) {
+                    continue;
+                }
+                selection.save(new RoundMatch(group.getId(), round.getRoundKey(), m.getId(),
+                        ownerId, now));
+                added++;
             }
-            // туры разных стран с одним номером идут в один тур: «Топ-матчи» к 14-му туру
-            String sourceKey = "TOP:" + (pick.matchday() == null
-                    ? "d" + LocalDate.ofInstant(m.getKickoffAt(), time.zone())
-                    : String.valueOf(pick.matchday()));
-            GroupRound round = autoRounds.findOrCreate(group.getId(), sourceKey, TITLE,
-                    LocalDate.ofInstant(m.getKickoffAt(), time.zone()), ownerId, now);
-            Instant lockAt = rulesService.rulesFor(group, round.getRoundKey())
-                    .lockAt(m.getKickoffAt());
-            if (RevealPolicy.locked(now, lockAt, m.getStatus())) {
-                continue;
-            }
-            selection.save(new RoundMatch(group.getId(), round.getRoundKey(), m.getId(), ownerId,
-                    now));
-            added++;
         }
         return added;
+    }
+
+    /** Тур подборки: матчи нескольких чемпионатов, которые играются в одни и те же дни. */
+    public record Bundle(String sourceKey, LocalDate anchor, List<Pick> picks) {
+    }
+
+    /** Тур одного чемпионата: его номер и матчи подборки из него. */
+    private record LeagueRound(String code, String matchday, List<Pick> picks, Instant start) {
+    }
+
+    /**
+     * Раскладывает отобранные матчи по турам подборки.
+     *
+     * Ориентир — номер тура чемпионата, а не календарь: в одну неделю у одной страны бывает
+     * два тура, у другой ни одного, и «неделя» тут ничего не значит. Туры разных стран
+     * попадают в один тур подборки, если начинаются в близкие дни: так выходные собираются
+     * вместе, а середина недели остаётся отдельным туром. Второй тур того же чемпионата в
+     * один тур подборки не попадёт никогда — это и есть граница между серединой недели и
+     * выходными.
+     */
+    public List<Bundle> bundles() {
+        return bundleUp(picks(), time.zone());
+    }
+
+    /** Та же раскладка отдельно от базы: по ней и проверяется правило. */
+    static List<Bundle> bundleUp(List<Pick> all, ZoneId zone) {
+        // матчи одного тура одного чемпионата — вместе
+        Map<String, List<Pick>> byLeagueRound = new LinkedHashMap<>();
+        for (Pick pick : all) {
+            String code = codeOf(pick.match());
+            String matchday = pick.matchday() == null
+                    ? "d" + LocalDate.ofInstant(pick.match().getKickoffAt(), zone)
+                    : String.valueOf(pick.matchday());
+            byLeagueRound.computeIfAbsent(code + ":" + matchday, k -> new ArrayList<>()).add(pick);
+        }
+
+        List<LeagueRound> leagueRounds = new ArrayList<>();
+        for (Map.Entry<String, List<Pick>> e : byLeagueRound.entrySet()) {
+            String[] parts = e.getKey().split(":", 2);
+            List<Pick> picks = new ArrayList<>(e.getValue());
+            picks.sort(Comparator.comparing(p -> p.match().getKickoffAt()));
+            leagueRounds.add(new LeagueRound(parts[0], parts[1], picks,
+                    picks.get(0).match().getKickoffAt()));
+        }
+        leagueRounds.sort(Comparator.comparing(LeagueRound::start));
+
+        List<List<LeagueRound>> groups = new ArrayList<>();
+        for (LeagueRound round : leagueRounds) {
+            List<LeagueRound> fits = null;
+            for (List<LeagueRound> candidate : groups) {
+                if (sameLeague(candidate, round.code())) {
+                    continue;
+                }
+                Instant start = candidate.get(0).start();
+                if (round.start().isBefore(start.plus(Duration.ofDays(MERGE_DAYS)))) {
+                    fits = candidate;
+                    break;
+                }
+            }
+            if (fits == null) {
+                fits = new ArrayList<>();
+                groups.add(fits);
+            }
+            fits.add(round);
+        }
+
+        List<Bundle> bundles = new ArrayList<>();
+        for (List<LeagueRound> group : groups) {
+            List<Pick> picks = new ArrayList<>();
+            for (LeagueRound round : group) {
+                picks.addAll(round.picks());
+            }
+            picks.sort(Comparator.comparing(p -> p.match().getKickoffAt()));
+            LeagueRound first = group.get(0);
+            bundles.add(new Bundle("TOP:" + first.code() + "-" + first.matchday(),
+                    LocalDate.ofInstant(first.start(), zone), picks));
+        }
+        return bundles;
+    }
+
+    private static boolean sameLeague(List<LeagueRound> group, String code) {
+        for (LeagueRound round : group) {
+            if (round.code().equals(code)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String codeOf(FootballMatch m) {
+        return m.getCompetition() == null || m.getCompetition().getCode() == null
+                ? "X" : m.getCompetition().getCode();
     }
 
     /**

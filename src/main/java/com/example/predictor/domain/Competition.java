@@ -44,7 +44,8 @@ public class Competition {
     @Column(name = "external_id")
     private Integer externalId;
 
-    protected Competition() {
+    /** Без аргументов — для JPA и для проверок, где от турнира нужны только код и название. */
+    public Competition() {
     }
 
     public Long getId() { return id; }

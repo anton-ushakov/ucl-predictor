@@ -136,7 +136,7 @@ public class StandingsService {
                 withoutForm.add(row.getTeamName());
             }
         }
-        Map<String, String> computed = teamForm.formOf(withoutForm);
+        Map<String, String> computed = teamForm.formOf(withoutForm, competition.getId());
 
         Map<String, List<RowDto>> byGroup = new LinkedHashMap<>();
         Instant updated = null;

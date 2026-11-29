@@ -104,4 +104,18 @@ public interface MatchRepository extends JpaRepository<FootballMatch, Long> {
             + "and (m.homeTeam in :teams or m.awayTeam in :teams) "
             + "order by m.kickoffAt desc")
     List<FootballMatch> findFinishedOf(@Param("teams") Collection<String> teams);
+
+    /**
+     * То же, но только матчи одного турнира. Форма в таблице чемпионата должна быть по
+     * чемпионату: смешивать её с Лигой чемпионов нельзя — рядом с местом в таблице это
+     * читается как форма в этом турнире, и три поражения от европейских грандов выглядели
+     * бы провалом в лиге, где команда идёт второй.
+     */
+    @Query("select m from FootballMatch m where m.status = com.example.predictor.domain.MatchStatus.FINISHED "
+            + "and m.homeScore is not null "
+            + "and m.competition.id = :competitionId "
+            + "and (m.homeTeam in :teams or m.awayTeam in :teams) "
+            + "order by m.kickoffAt desc")
+    List<FootballMatch> findFinishedOfIn(@Param("teams") Collection<String> teams,
+                                         @Param("competitionId") Long competitionId);
 }

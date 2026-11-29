@@ -40,11 +40,26 @@ public class TeamFormService {
      */
     @Transactional(readOnly = true)
     public Map<String, String> formOf(Collection<String> teams) {
+        return formOf(teams, null);
+    }
+
+    /**
+     * То же, но только по матчам одного турнира. Форма рядом с местом в таблице читается
+     * как форма именно в этом турнире, поэтому мешать чемпионат с Лигой чемпионов нельзя:
+     * команда может идти второй в лиге и проигрывать в Европе — это разные истории.
+     *
+     * competitionId=null — считать по всем турнирам, как было.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, String> formOf(Collection<String> teams, Long competitionId) {
         if (teams == null || teams.isEmpty()) {
             return new LinkedHashMap<>();
         }
+        List<FootballMatch> found = competitionId == null
+                ? matches.findFinishedOf(teams)
+                : matches.findFinishedOfIn(teams, competitionId);
         List<Played> played = new ArrayList<>();
-        for (FootballMatch m : matches.findFinishedOf(teams)) {
+        for (FootballMatch m : found) {
             played.add(new Played(m.getHomeTeam(), m.getAwayTeam(), m.getHomeScore(),
                     m.getAwayScore()));
         }

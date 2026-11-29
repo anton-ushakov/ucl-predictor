@@ -137,7 +137,9 @@ public final class RoundDtos {
                                int openForMe, Instant firstKickoff, boolean selectable,
                                int membersPredicted, int memberCount, boolean canSelect,
                                String title, Instant lastKickoff, boolean friendly,
-                               List<String> competitions, String winner) {
+                               List<String> competitions, String winner,
+                               /** Сезон тура: «2026/2027». По нему сыгранные туры и разложены. */
+                               String season) {
     }
 
     public record Entry(@NotNull Long matchId,

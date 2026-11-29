@@ -148,6 +148,18 @@ public class StandingsService {
         Map<Long, String> byId = teamForm.formOfIds(idsWithoutForm, competition.getId());
         Map<String, String> computed = teamForm.formOf(withoutForm, competition.getId());
 
+        // Тем же номером команды связываем таблицу со словарём: переводят названия из
+        // матчей («Арсенал» для «Arsenal»), а в таблице у клуба другое написание
+        // («Arsenal FC»), и перевод к нему не подходил. Ищем, как тот же клуб называется
+        // в матчах, и показываем перевод этого названия.
+        Map<Long, String> matchNames = new LinkedHashMap<>();
+        for (Object[] pair : matches.findHomeTeamIdsAndNames()) {
+            putName(matchNames, pair);
+        }
+        for (Object[] pair : matches.findAwayTeamIdsAndNames()) {
+            putName(matchNames, pair);
+        }
+
         Map<String, List<RowDto>> byGroup = new LinkedHashMap<>();
         Instant updated = null;
         for (StandingRowEntity row : rows) {
@@ -160,7 +172,9 @@ public class StandingsService {
                 rowForm = computed.get(row.getTeamName());
             }
             byGroup.computeIfAbsent(group, k -> new ArrayList<>())
-                    .add(new RowDto(row.getPosition(), labels.display(row.getTeamName()),
+                    .add(new RowDto(row.getPosition(),
+                            label(labels, row.getTeamName(),
+                                    matchNames.get(row.getTeamExternalId())),
                             row.getCrest(),
                             row.getPlayed(), row.getWon(), row.getDraw(), row.getLost(),
                             row.getGoalsFor(), row.getGoalsAgainst(), row.getPoints(), rowForm));
@@ -181,6 +195,26 @@ public class StandingsService {
                     + "там, где её прислал источник.";
         }
         return new TableDto(competition.getId(), competition.getName(), groups, updated, note);
+    }
+
+    private static void putName(Map<Long, String> names, Object[] pair) {
+        if (pair == null || pair.length < 2 || !(pair[0] instanceof Number id) || pair[1] == null) {
+            return;
+        }
+        names.putIfAbsent(id.longValue(), pair[1].toString());
+    }
+
+    /**
+     * Название команды для таблицы: перевод названия из таблицы, а если его нет —
+     * перевод того же клуба из матчей. Нет ни того ни другого — оригинал из таблицы.
+     */
+    static String label(com.example.predictor.names.TeamNameMap labels, String tableName,
+                        String matchName) {
+        if (labels.russianOf(tableName) == null && matchName != null
+                && labels.russianOf(matchName) != null) {
+            return labels.display(matchName);
+        }
+        return labels.display(tableName);
     }
 
     /**

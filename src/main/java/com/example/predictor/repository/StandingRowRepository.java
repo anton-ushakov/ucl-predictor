@@ -17,6 +17,7 @@ public interface StandingRowRepository extends JpaRepository<StandingRowEntity, 
      * Названия команд из турнирных таблиц. В таблице стоят все команды турнира, а в наших
      * матчах — только те, чьи игры попали в загруженное окно, поэтому словарю нужны и эти.
      */
-    @Query("select distinct r.teamName from StandingRowEntity r where r.teamName is not null")
-    List<String> findAllTeamNames();
+    @Query("select distinct r.teamExternalId, r.teamName from StandingRowEntity r "
+            + "where r.teamName is not null")
+    List<Object[]> findAllTeamIdsAndNames();
 }

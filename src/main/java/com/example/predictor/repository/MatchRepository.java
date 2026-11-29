@@ -132,6 +132,20 @@ public interface MatchRepository extends JpaRepository<FootballMatch, Long> {
     List<FootballMatch> findFinishedOfIdsIn(@Param("teamIds") Collection<Long> teamIds,
                                             @Param("competitionId") Long competitionId);
 
+    /**
+     * Пары «номер команды — название» из матчей. Нужны, чтобы связать команду в турнирной
+     * таблице с тем же клубом в матчах: названия у источника разные («Arsenal» в матче и
+     * «Arsenal FC» в таблице), а номер один.
+     */
+    @Query("select distinct m.homeTeamId, m.homeTeam from FootballMatch m "
+            + "where m.homeTeamId is not null and m.homeTeam is not null")
+    List<Object[]> findHomeTeamIdsAndNames();
+
+    /** То же для команд-гостей. */
+    @Query("select distinct m.awayTeamId, m.awayTeam from FootballMatch m "
+            + "where m.awayTeamId is not null and m.awayTeam is not null")
+    List<Object[]> findAwayTeamIdsAndNames();
+
     /** Сколько сыгранных матчей турнира у нас лежит: по ним и считается форма. */
     @Query("select count(m) from FootballMatch m "
             + "where m.competition.id = :competitionId and m.homeScore is not null "

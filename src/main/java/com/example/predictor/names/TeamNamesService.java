@@ -34,6 +34,10 @@ public class TeamNamesService {
     public record TeamNameItem(String original, String russian, boolean inMatches) {
     }
 
+    /** Команда у источника: номер и название под этим номером. */
+    public record NamedTeam(Long id, String name) {
+    }
+
     /** Экран словаря. canEdit=true: это владелец группы. */
     public record TeamNamesView(boolean canEdit, boolean useRussianNames, int translated,
                                 int missing, List<TeamNameItem> teams, String note) {
@@ -86,7 +90,15 @@ public class TeamNamesService {
         List<String> fromMatches = new ArrayList<>();
         fromMatches.addAll(matches.findHomeTeamNames(groupId));
         fromMatches.addAll(matches.findAwayTeamNames(groupId));
-        List<String> fromTables = standings.findAllTeamNames();
+        // Из таблиц берём только те команды, которых нет в матчах. Один и тот же клуб
+        // источник пишет по-разному («Arsenal» в матче, «Arsenal FC» в таблице), и обе
+        // строки в словаре заставляли бы переводить клуб дважды. Таблица сама подставит
+        // перевод по номеру команды, поэтому здесь нужна только незнакомая половина.
+        List<NamedTeam> tableTeams = named(standings.findAllTeamIdsAndNames());
+        List<NamedTeam> matchTeams = new ArrayList<>();
+        matchTeams.addAll(named(matches.findHomeTeamIdsAndNames()));
+        matchTeams.addAll(named(matches.findAwayTeamIdsAndNames()));
+        List<String> fromTables = unknownInMatches(tableTeams, matchTeams);
 
         List<TeamNameItem> teams = rows(fromMatches, fromTables, dictionary);
         int translated = 0;
@@ -149,6 +161,55 @@ public class TeamNamesService {
                 .thenComparing(t -> !t.inMatches())
                 .thenComparing(TeamNameItem::original, String.CASE_INSENSITIVE_ORDER));
         return teams;
+    }
+
+    /** Пары из базы приходят массивами: номер и название. */
+    static List<NamedTeam> named(List<Object[]> pairs) {
+        List<NamedTeam> teams = new ArrayList<>();
+        if (pairs == null) {
+            return teams;
+        }
+        for (Object[] pair : pairs) {
+            if (pair == null || pair.length < 2) {
+                continue;
+            }
+            Long id = pair[0] instanceof Number n ? n.longValue() : null;
+            String name = pair[1] == null ? null : pair[1].toString();
+            teams.add(new NamedTeam(id, name));
+        }
+        return teams;
+    }
+
+    /**
+     * Команды из таблиц, которых нет в матчах. «Нет» — значит не нашлось ни по номеру,
+     * ни по названию: номер надёжнее, но у ручных матчей его не бывает.
+     */
+    static List<String> unknownInMatches(Collection<NamedTeam> tables,
+                                         Collection<NamedTeam> inMatches) {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        for (NamedTeam t : inMatches) {
+            if (t.id() != null) {
+                ids.add(t.id());
+            }
+            if (t.name() != null && !t.name().isBlank()) {
+                keys.add(TeamNameMap.key(t.name()));
+            }
+        }
+        List<String> rest = new ArrayList<>();
+        for (NamedTeam t : tables) {
+            if (t.name() == null || t.name().isBlank()) {
+                continue;
+            }
+            if (t.id() != null && ids.contains(t.id())) {
+                continue;
+            }
+            if (keys.contains(TeamNameMap.key(t.name()))) {
+                continue;
+            }
+            rest.add(t.name());
+        }
+        return rest;
     }
 
     private static void collect(Collection<String> originals, boolean matched,

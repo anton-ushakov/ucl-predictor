@@ -118,4 +118,23 @@ public interface MatchRepository extends JpaRepository<FootballMatch, Long> {
             + "order by m.kickoffAt desc")
     List<FootballMatch> findFinishedOfIn(@Param("teams") Collection<String> teams,
                                          @Param("competitionId") Long competitionId);
+
+    /**
+     * То же по номерам команд у источника. Названия у разных источников и даже у разных
+     * запросов одного источника пишутся по-разному («Inter» и «FC Internazionale Milano»),
+     * а номер у команды один, поэтому форму ищем сначала по нему.
+     */
+    @Query("select m from FootballMatch m where m.status = com.example.predictor.domain.MatchStatus.FINISHED "
+            + "and m.homeScore is not null "
+            + "and m.competition.id = :competitionId "
+            + "and (m.homeTeamId in :teamIds or m.awayTeamId in :teamIds) "
+            + "order by m.kickoffAt desc")
+    List<FootballMatch> findFinishedOfIdsIn(@Param("teamIds") Collection<Long> teamIds,
+                                            @Param("competitionId") Long competitionId);
+
+    /** Сколько сыгранных матчей турнира у нас лежит: по ним и считается форма. */
+    @Query("select count(m) from FootballMatch m "
+            + "where m.competition.id = :competitionId and m.homeScore is not null "
+            + "and m.status = com.example.predictor.domain.MatchStatus.FINISHED")
+    long countFinishedOf(@Param("competitionId") Long competitionId);
 }

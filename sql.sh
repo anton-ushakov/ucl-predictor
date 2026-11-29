@@ -7,6 +7,7 @@
 #   ./sql.sh --itogi                  — итоги туров: баллы, показатели, кто купил шаурму
 #   ./sql.sh --pravila                — какие правила заморожены у каждого тура
 #   ./sql.sh --matchi                 — матчи за сутки: статус, счёт и когда их трогали
+#   ./sql.sh --forma                  — почему в таблицах турниров не у всех видна форма
 #
 # Зачем скрипт: порт базы наружу не открыт — её видит только приложение, —
 # поэтому pgAdmin с ноутбука подключается не к ней, а к своей, местной. Старые
@@ -65,10 +66,27 @@ WHERE m.kickoff_at > now() - make_interval(hours => 30)
   AND m.kickoff_at < now() + make_interval(hours => 6)
 ORDER BY m.kickoff_at;'
 
+# Форма в таблице берётся так: что прислал источник, иначе считаем по своим матчам.
+# Здесь видно по каждому турниру, сколько строк без формы от источника и сколько у нас
+# вообще лежит сыгранных матчей этого турнира — без них форму взять неоткуда.
+FORMA='SELECT c.short_name AS "турнир",
+       count(*) AS "строк в таблице",
+       count(*) FILTER (WHERE s.form IS NOT NULL AND length(s.form) > 0)
+           AS "форма от источника",
+       count(*) FILTER (WHERE s.team_external_id IS NULL) AS "строк без номера команды",
+       (SELECT count(*) FROM matches m
+         WHERE m.competition_id = c.id AND m.status = $$FINISHED$$
+           AND m.home_score IS NOT NULL) AS "наших сыгранных матчей"
+FROM competition_standings s
+JOIN competitions c ON c.id = s.competition_id
+GROUP BY c.id, c.short_name
+ORDER BY c.short_name;'
+
 QUERY2=""
 case "$1" in
     --itogi)   QUERY="$ITOGI" ;;
     --matchi)  QUERY="$MATCHI" ;;
+    --forma)   QUERY="$FORMA" ;;
     --pravila) QUERY="$PRAVILA"; QUERY2="$SEYCHAS" ;;
     "")        QUERY="" ;;
     *)         QUERY="$1" ;;

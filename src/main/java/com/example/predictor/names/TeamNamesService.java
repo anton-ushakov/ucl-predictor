@@ -30,7 +30,7 @@ import java.util.List;
 @Service
 public class TeamNamesService {
 
-    /** Одна строка словаря. inMatches=true: такая команда встречается в матчах. */
+    /** Одна строка словаря. inMatches=false: команда встречается только в таблице турнира. */
     public record TeamNameItem(String original, String russian, boolean inMatches) {
     }
 
@@ -45,11 +45,14 @@ public class TeamNamesService {
     private final GroupAccess access;
     private final TeamNameRepository names;
     private final MatchRepository matches;
+    private final com.example.predictor.repository.StandingRowRepository standings;
 
-    public TeamNamesService(GroupAccess access, TeamNameRepository names, MatchRepository matches) {
+    public TeamNamesService(GroupAccess access, TeamNameRepository names, MatchRepository matches,
+                            com.example.predictor.repository.StandingRowRepository standings) {
         this.access = access;
         this.names = names;
         this.matches = matches;
+        this.standings = standings;
     }
 
     // ------------------------------------------------------------------ для остальных сервисов
@@ -77,26 +80,40 @@ public class TeamNamesService {
         Membership ms = access.require(user, groupId);
         TeamNameMap dictionary = map(true);
 
-        // список оригинальных названий берём из матчей: именно их и нужно переводить
-        List<String> originals = new ArrayList<>();
-        originals.addAll(matches.findHomeTeamNames(groupId));
-        originals.addAll(matches.findAwayTeamNames(groupId));
+        // Названия берём из матчей и из турнирных таблиц. Раньше были только матчи, и
+        // словарь уверял, что всё переведено, пока в таблицах стояли английские и
+        // испанские названия: в матчи попадают лишь те команды, чьи игры мы загрузили.
+        List<String> fromMatches = new ArrayList<>();
+        fromMatches.addAll(matches.findHomeTeamNames(groupId));
+        fromMatches.addAll(matches.findAwayTeamNames(groupId));
+        List<String> fromTables = standings.findAllTeamNames();
 
-        List<TeamNameItem> teams = rows(originals, dictionary);
+        List<TeamNameItem> teams = rows(fromMatches, fromTables, dictionary);
         int translated = 0;
         int missing = 0;
+        int missingInTables = 0;
         for (TeamNameItem t : teams) {
             if (t.russian() == null) {
                 missing++;
+                if (!t.inMatches()) {
+                    missingInTables++;
+                }
             } else {
                 translated++;
             }
         }
 
-        String note = missing == 0
-                ? "Все команды из матчей переведены. Названия можно поправить в любой момент."
-                : "Выберите команду без перевода и впишите русское название. "
-                  + "Перевод увидят все группы.";
+        String note;
+        if (missing == 0) {
+            note = "Все команды из матчей и турнирных таблиц переведены. Названия можно "
+                    + "поправить в любой момент.";
+        } else if (missingInTables == missing) {
+            note = "Остались команды, которые встречаются только в турнирных таблицах: их "
+                    + "матчи мы ещё не загружали. Перевод увидят все группы.";
+        } else {
+            note = "Выберите команду без перевода и впишите русское название. "
+                    + "Перевод увидят все группы.";
+        }
         return new TeamNamesView(ms.isOwner(), ms.group().isUseRussianNames(), translated, missing,
                 teams, note);
     }
@@ -107,20 +124,46 @@ public class TeamNamesService {
      * Пустые названия пропускаются, чтобы кривая запись в базе не ломала экран.
      */
     static List<TeamNameItem> rows(Collection<String> originals, TeamNameMap dictionary) {
+        return rows(originals, List.of(), dictionary);
+    }
+
+    /**
+     * То же, но названия приходят из двух мест: из матчей и из турнирных таблиц. Команды
+     * из матчей важнее — их названия видно в прогнозах, — поэтому среди непереведённых
+     * они идут первыми, а «только в таблице» помечается отдельно.
+     */
+    static List<TeamNameItem> rows(Collection<String> fromMatches, Collection<String> fromTables,
+                                   TeamNameMap dictionary) {
         Map<String, String> unique = new LinkedHashMap<>();
+        Map<String, Boolean> inMatches = new LinkedHashMap<>();
+        collect(fromMatches, true, unique, inMatches);
+        collect(fromTables, false, unique, inMatches);
+
+        List<TeamNameItem> teams = new ArrayList<>();
+        for (Map.Entry<String, String> e : unique.entrySet()) {
+            String original = e.getValue();
+            teams.add(new TeamNameItem(original, dictionary.russianOf(original),
+                    Boolean.TRUE.equals(inMatches.get(e.getKey()))));
+        }
+        teams.sort(Comparator.comparing((TeamNameItem t) -> t.russian() != null)
+                .thenComparing(t -> !t.inMatches())
+                .thenComparing(TeamNameItem::original, String.CASE_INSENSITIVE_ORDER));
+        return teams;
+    }
+
+    private static void collect(Collection<String> originals, boolean matched,
+                                Map<String, String> unique, Map<String, Boolean> inMatches) {
+        if (originals == null) {
+            return;
+        }
         for (String original : originals) {
             if (original == null || original.isBlank()) {
                 continue;
             }
-            unique.putIfAbsent(TeamNameMap.key(original), original.trim());
+            String key = TeamNameMap.key(original);
+            unique.putIfAbsent(key, original.trim());
+            inMatches.merge(key, matched, (a, b) -> a || b);
         }
-        List<TeamNameItem> teams = new ArrayList<>();
-        for (String original : unique.values()) {
-            teams.add(new TeamNameItem(original, dictionary.russianOf(original), true));
-        }
-        teams.sort(Comparator.comparing((TeamNameItem t) -> t.russian() != null)
-                .thenComparing(TeamNameItem::original, String.CASE_INSENSITIVE_ORDER));
-        return teams;
     }
 
     /** Добавляет или меняет русское название. Оригинал — как он приходит от источника. */

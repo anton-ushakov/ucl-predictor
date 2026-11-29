@@ -66,6 +66,61 @@ public class TeamFormService {
         return build(teams, played);
     }
 
+    /**
+     * Форма по номерам команд у источника, а не по названиям.
+     *
+     * Названия — ненадёжный ключ: в таблице турнира команда может называться «FC
+     * Internazionale Milano», а в матче «Inter», и тогда формы просто не находится. Номер
+     * у команды один на все запросы источника, поэтому там, где он есть, ищем по нему.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, String> formOfIds(Collection<Long> teamIds, Long competitionId) {
+        if (teamIds == null || teamIds.isEmpty() || competitionId == null) {
+            return new LinkedHashMap<>();
+        }
+        List<PlayedById> played = new ArrayList<>();
+        for (FootballMatch m : matches.findFinishedOfIdsIn(teamIds, competitionId)) {
+            played.add(new PlayedById(m.getHomeTeamId(), m.getAwayTeamId(), m.getHomeScore(),
+                    m.getAwayScore()));
+        }
+        return buildByIds(teamIds, played);
+    }
+
+    /** Сыгранный матч с номерами команд вместо названий. */
+    public record PlayedById(Long home, Long away, Integer homeGoals, Integer awayGoals) {
+    }
+
+    /** Матчи идут от свежих к старым, поэтому буквы дописываются слева. */
+    static Map<Long, String> buildByIds(Collection<Long> teamIds, List<PlayedById> newestFirst) {
+        Map<Long, StringBuilder> letters = new HashMap<>();
+        for (PlayedById m : newestFirst) {
+            addLetterById(letters, teamIds, m.home(), m, true);
+            addLetterById(letters, teamIds, m.away(), m, false);
+        }
+        Map<Long, String> result = new LinkedHashMap<>();
+        for (Map.Entry<Long, StringBuilder> e : letters.entrySet()) {
+            if (e.getValue().length() > 0) {
+                result.put(e.getKey(), e.getValue().toString());
+            }
+        }
+        return result;
+    }
+
+    private static void addLetterById(Map<Long, StringBuilder> letters, Collection<Long> teamIds,
+                                      Long teamId, PlayedById m, boolean atHome) {
+        if (teamId == null || !teamIds.contains(teamId)) {
+            return;
+        }
+        StringBuilder form = letters.computeIfAbsent(teamId, k -> new StringBuilder());
+        if (form.length() >= DEPTH) {
+            return;
+        }
+        Character letter = letterOf(m.homeGoals(), m.awayGoals(), atHome);
+        if (letter != null) {
+            form.insert(0, letter.charValue());
+        }
+    }
+
     /** Матчи идут от свежих к старым, поэтому буквы дописываются слева. */
     static Map<String, String> build(Collection<String> teams, List<Played> newestFirst) {
         Map<String, StringBuilder> letters = new HashMap<>();
@@ -91,16 +146,21 @@ public class TeamFormService {
         if (form.length() >= DEPTH) {
             return;
         }
-        if (m.homeGoals() == null || m.awayGoals() == null) {
-            return;
+        Character letter = letterOf(m.homeGoals(), m.awayGoals(), atHome);
+        if (letter != null) {
+            form.insert(0, letter.charValue());
         }
-        char letter;
-        if (m.homeGoals().equals(m.awayGoals())) {
-            letter = 'D';
-        } else {
-            boolean homeWon = m.homeGoals() > m.awayGoals();
-            letter = homeWon == atHome ? 'W' : 'L';
+    }
+
+    /** W — выигрыш команды, D — ничья, L — поражение. null: счёта нет, матч не считается. */
+    private static Character letterOf(Integer homeGoals, Integer awayGoals, boolean atHome) {
+        if (homeGoals == null || awayGoals == null) {
+            return null;
         }
-        form.insert(0, letter);
+        if (homeGoals.equals(awayGoals)) {
+            return 'D';
+        }
+        boolean homeWon = homeGoals > awayGoals;
+        return homeWon == atHome ? 'W' : 'L';
     }
 }

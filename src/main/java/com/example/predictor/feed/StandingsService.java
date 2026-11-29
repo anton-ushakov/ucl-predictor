@@ -43,6 +43,7 @@ public class StandingsService {
 
     private final CompetitionRepository competitions;
     private final StandingRowRepository standings;
+    private final com.example.predictor.repository.MatchRepository matches;
     private final TeamFormService teamForm;
     private final com.example.predictor.names.TeamNamesService teamNames;
     private final ExtraDataSyncService extra;
@@ -51,8 +52,10 @@ public class StandingsService {
     public StandingsService(CompetitionRepository competitions, StandingRowRepository standings,
                             TeamFormService teamForm, ExtraDataSyncService extra,
                             com.example.predictor.common.AdminAccess admins,
-                            com.example.predictor.names.TeamNamesService teamNames) {
+                            com.example.predictor.names.TeamNamesService teamNames,
+                            com.example.predictor.repository.MatchRepository matches) {
         this.teamNames = teamNames;
+        this.matches = matches;
         this.competitions = competitions;
         this.standings = standings;
         this.teamForm = teamForm;
@@ -129,13 +132,20 @@ public class StandingsService {
         List<StandingRowEntity> rows =
                 standings.findByCompetitionIdOrderByGroupLabelAscPositionAsc(competition.getId());
 
-        // форму источник присылает не всегда: чего нет, считаем по своим матчам
+        // Форму источник присылает не всегда: чего нет, считаем по своим матчам. Ищем
+        // сначала по номеру команды и только потом по названию — в таблице и в матчах
+        // источник пишет названия по-разному, и по ним форма находилась не для всех.
+        List<Long> idsWithoutForm = new ArrayList<>();
         List<String> withoutForm = new ArrayList<>();
         for (StandingRowEntity row : rows) {
             if (form(row.getForm()) == null) {
                 withoutForm.add(row.getTeamName());
+                if (row.getTeamExternalId() != null) {
+                    idsWithoutForm.add(row.getTeamExternalId());
+                }
             }
         }
+        Map<Long, String> byId = teamForm.formOfIds(idsWithoutForm, competition.getId());
         Map<String, String> computed = teamForm.formOf(withoutForm, competition.getId());
 
         Map<String, List<RowDto>> byGroup = new LinkedHashMap<>();
@@ -143,6 +153,9 @@ public class StandingsService {
         for (StandingRowEntity row : rows) {
             String group = row.getGroupLabel() == null ? "" : row.getGroupLabel();
             String rowForm = form(row.getForm());
+            if (rowForm == null && row.getTeamExternalId() != null) {
+                rowForm = byId.get(row.getTeamExternalId());
+            }
             if (rowForm == null) {
                 rowForm = computed.get(row.getTeamName());
             }
@@ -159,10 +172,15 @@ public class StandingsService {
         for (Map.Entry<String, List<RowDto>> e : byGroup.entrySet()) {
             groups.add(new GroupDto(e.getKey().isEmpty() ? null : e.getKey(), e.getValue()));
         }
-        return new TableDto(competition.getId(), competition.getName(), groups, updated,
-                "Таблица турнира приходит от источника и обновляется раз в час. Кружки — "
-                        + "последние матчи команды, свежий справа; пустые кружки значат, что "
-                        + "матчей мы знаем меньше пяти.");
+        long played = matches.countFinishedOf(competition.getId());
+        String note = "Таблица турнира приходит от источника и обновляется раз в час. "
+                + "Кружки — последние матчи команды в этом турнире, свежий справа; пустые "
+                + "кружки значат, что матчей мы знаем меньше пяти.";
+        if (played == 0) {
+            note += " Матчей этого турнира у нас пока нет, поэтому форму показываем только "
+                    + "там, где её прислал источник.";
+        }
+        return new TableDto(competition.getId(), competition.getName(), groups, updated, note);
     }
 
     /**

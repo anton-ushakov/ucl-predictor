@@ -45,4 +45,31 @@ class TeamFormTest {
                 new Played("Спартак", "Зенит", 1, 0)));
         assertNull(form.get("Арсенал"));
     }
+
+    @Test
+    void formIsFoundByTeamIdWhenNamesDiffer() {
+        // в таблице «FC Internazionale Milano», в матче «Inter» — по названию форма
+        // не находилась, по номеру команды находится
+        Map<Long, String> form = TeamFormService.buildByIds(List.of(108L), List.of(
+                new TeamFormService.PlayedById(108L, 505L, 2, 0),
+                new TeamFormService.PlayedById(496L, 108L, 1, 1)));
+        assertEquals("DW", form.get(108L));
+    }
+
+    @Test
+    void idsWithoutMatchesAreAbsent() {
+        Map<Long, String> form = TeamFormService.buildByIds(List.of(108L, 999L), List.of(
+                new TeamFormService.PlayedById(108L, 505L, 2, 0)));
+        assertEquals(1, form.size());
+        assertEquals("W", form.get(108L));
+    }
+
+    @Test
+    void byIdKeepsOnlyFiveLatest() {
+        List<TeamFormService.PlayedById> played = new java.util.ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            played.add(new TeamFormService.PlayedById(108L, 505L, 1, 0));
+        }
+        assertEquals("WWWWW", TeamFormService.buildByIds(List.of(108L), played).get(108L));
+    }
 }

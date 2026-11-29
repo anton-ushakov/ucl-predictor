@@ -160,6 +160,9 @@ public class RoundService {
             }
         }
 
+        // сколько человек выбрали тур вне конкурса: на карточке это видно сразу
+        Map<LocalDate, Integer> outOfByRound = exhibitionService.chosenByRound(groupId);
+
         // кто выиграл сыгранные туры: в списке это видно сразу, без захода в тур
         Map<Long, String> memberNames = new HashMap<>();
         for (GroupMember gm : memberList) {
@@ -230,7 +233,8 @@ public class RoundService {
                     titles.get(week), lastKickoff,
                     friendly.contains(week), competitions, winnerOf(winners.get(week)),
                     Seasons.of(seasonDay(week, e.getValue().get(0).getKickoffAt()),
-                            groupSeasons)));
+                            groupSeasons),
+                    outOfByRound.getOrDefault(week, 0)));
         }
 
         // Пустые туры показываются только тому, кто собирает состав: ему нужно место, куда
@@ -242,7 +246,8 @@ public class RoundService {
                     list.add(new RoundSummary(week, RoundStatus.UPCOMING, 0, 0, 0, null, true,
                             0, memberList.size(), canSelect, titles.get(week), null,
                             friendly.contains(week), List.of(), null,
-                            Seasons.of(week, groupSeasons)));
+                            Seasons.of(week, groupSeasons),
+                            outOfByRound.getOrDefault(week, 0)));
                 }
             }
         }
@@ -404,6 +409,9 @@ public class RoundService {
                     headToHeadOf(h2h.get(m.getId()))));
         }
 
+        // кто играет вне конкурса: их баллы в таблице есть, а шаурма их не касается
+        Set<Long> outOfCompetition = exhibitionService.of(groupId, week);
+
         // таблица тура: итоговая, если тур подведён, иначе предварительная по сыгранным матчам
         List<RoundResult> finalRows = results.findByGroupIdAndRoundWeekOrderByPlaceAscUserIdAsc(groupId, week);
         boolean finalized = !finalRows.isEmpty();
@@ -425,11 +433,12 @@ public class RoundService {
                         r.getPlace(), r.getPoints(), 0, r.getExactScores(), r.getOutcomeHits(),
                         r.getGoalDiffHits(), r.getGoalError(), r.isWinner(), r.isLoser(),
                         jerseys.leader(r.getUserId()), jerseys.lastWinner(r.getUserId()),
-                        tiebreaks.get(r.getUserId())));
+                        tiebreaks.get(r.getUserId()),
+                        outOfCompetition.contains(r.getUserId())));
             }
         } else {
             standings = provisional(weekMatches, memberList, all, rules, names, infos, jokers,
-                    jerseys, scores);
+                    jerseys, scores, outOfCompetition);
         }
         String tiebreakNote = TiebreakNotes.note(scores, rules.tiebreakers());
 
@@ -464,8 +473,19 @@ public class RoundService {
             }
         }
 
-        // кто играет вне конкурса: их баллы в таблице есть, а шаурма их не касается
-        Set<Long> outOfCompetition = exhibitionService.of(groupId, week);
+        // Решение про шаурму меняется, пока тур открыт для прогнозов. После закрытия
+        // видно, как идут матчи, и выйти из конкурса, поняв, что тур не задался, — то же
+        // самое, что отказаться платить, проиграв.
+        boolean roundOpen = false;
+        for (FootballMatch m : weekMatches) {
+            if (m.getKickoffAt() != null && now.isBefore(rules.lockAt(m.getKickoffAt()))) {
+                roundOpen = true;
+                break;
+            }
+        }
+        boolean canChooseCompetition = !finalized && !friendly && roundOpen
+                && !exhibitionService.alwaysOf(groupId).contains(me);
+
         List<String> outOfNames = new ArrayList<>();
         for (GroupMember gm : memberList) {
             if (outOfCompetition.contains(gm.getUser().getId())) {
@@ -499,14 +519,15 @@ public class RoundService {
                 friendly, tiebreakNote,
                 // пересчёт нужен, только когда итоги уже подведены, и только владельцу
                 finalized && ms.isOwner(),
-                outOfCompetition.contains(me), !finalized && !friendly, outOfNames);
+                outOfCompetition.contains(me), canChooseCompetition, outOfNames);
     }
 
     private List<StandingRow> provisional(List<FootballMatch> weekMatches, List<GroupMember> memberList,
                                           List<Prediction> all, Rules rules, Map<Long, UserLabel> names,
                                           Map<Long, ScoreDecisionService.Info> infos,
                                           Map<Long, Long> jokers, LeaderService.Jerseys jerseys,
-                                          List<TiebreakNotes.Score> scoresOut) {
+                                          List<TiebreakNotes.Score> scoresOut,
+                                          Set<Long> outOfCompetition) {
         List<StandingsCalculator.FinishedMatch> finished = new ArrayList<>();
         // идущие матчи считаем отдельно: по ним видно, что будет, «если так и закончится»
         List<StandingsCalculator.FinishedMatch> live = new ArrayList<>();
@@ -560,7 +581,8 @@ public class RoundService {
                     done, r.points() - done, r.exactScores(), r.outcomeHits(), r.goalDiffHits(),
                     r.goalError(), false, false, jerseys.leader(r.userId()),
                     jerseys.lastWinner(r.userId()),
-                    tiebreaks.get(r.userId())));
+                    tiebreaks.get(r.userId()),
+                    outOfCompetition.contains(r.userId())));
         }
         return result;
     }

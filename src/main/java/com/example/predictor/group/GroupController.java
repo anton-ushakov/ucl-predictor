@@ -49,6 +49,9 @@ public class GroupController {
             Boolean topMatches) {
     }
 
+    public record AlwaysExhibitionRequest(@NotNull Boolean always) {
+    }
+
     public record HelperRequest(@NotNull Boolean helper) {
     }
 
@@ -141,6 +144,20 @@ public class GroupController {
             @Valid @RequestBody HelperRequest request) {
         AppUser user = auth.authenticate(authorization);
         return groups.setHelper(user, groupId, userId, request.helper());
+    }
+
+    /**
+     * Участник всегда играет вне конкурса: баллы идут в зачёт сезона, шаурму он не покупает
+     * и не получает ни в одном туре. Для того, кто шаурму съесть не может. Только владелец.
+     */
+    @PutMapping("/{groupId}/members/{userId}/always-exhibition")
+    public GroupService.MemberDto setAlwaysExhibition(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("userId") Long userId,
+            @Valid @RequestBody AlwaysExhibitionRequest request) {
+        AppUser user = auth.authenticate(authorization);
+        return groups.setAlwaysExhibition(user, groupId, userId, request.always());
     }
 
     /** Переименовать группу (только владелец). */

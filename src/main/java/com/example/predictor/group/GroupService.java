@@ -40,7 +40,9 @@ public class GroupService {
     /** helper=true: участник может собирать состав тура, когда группа это разрешила. */
     /** leader — жёлтая майка (лидер сезона), lastWinner — красная (выиграл последний тур). */
     public record MemberDto(Long userId, String username, String badge, GroupRole role,
-                            boolean helper, boolean leader, boolean lastWinner) {
+                            boolean helper, boolean leader, boolean lastWinner,
+                            /** Всегда вне конкурса: баллы в зачёт сезона, шаурма мимо. */
+                            boolean alwaysExhibition) {
     }
 
     /**
@@ -186,7 +188,8 @@ public class GroupService {
                 .map(m -> new MemberDto(m.getUser().getId(), m.getUser().getUsername(),
                         m.getUser().getBadge(), m.getRole(), m.isHelper(),
                         jerseys.leader(m.getUser().getId()),
-                        jerseys.lastWinner(m.getUser().getId())))
+                        jerseys.lastWinner(m.getUser().getId()),
+                        m.isAlwaysExhibition()))
                 .toList();
         SettingsDto settings = new SettingsDto(g.getLockMinutesBefore(),
                 g.tiebreakerList().stream().map(Enum::name).toList(), g.getRevealMode(),
@@ -260,7 +263,25 @@ public class GroupService {
         members.save(member);
         // майки здесь не нужны: ответ про одну роль, экран перечитает список целиком
         return new MemberDto(userId, member.getUser().getUsername(), member.getUser().getBadge(),
-                member.getRole(), member.isHelper(), false, false);
+                member.getRole(), member.isHelper(), false, false,
+                member.isAlwaysExhibition());
+    }
+
+    /**
+     * Отметить участника как всегда играющего вне конкурса. Это договорённость компании,
+     * а не личная настройка, поэтому отмечает владелец.
+     */
+    @Transactional
+    public MemberDto setAlwaysExhibition(AppUser current, Long groupId, Long userId,
+                                         boolean always) {
+        access.requireOwner(current, groupId);
+        GroupMember member = members.findMembership(groupId, userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "В этой группе нет такого участника"));
+        member.setAlwaysExhibition(always);
+        members.save(member);
+        return new MemberDto(userId, member.getUser().getUsername(), member.getUser().getBadge(),
+                member.getRole(), member.isHelper(), false, false, always);
     }
 
     /**

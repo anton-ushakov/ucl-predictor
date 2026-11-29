@@ -106,7 +106,9 @@ public final class RoundDtos {
                               int place, int points, int livePoints, int exactScores,
                               int outcomeHits, int goalDiffHits, int goalError,
                               boolean winner, boolean loser, boolean leader, boolean lastWinner,
-                              String tiebreak) {
+                              String tiebreak,
+                              /** Играет этот тур вне конкурса: баллы в зачёт, шаурма мимо. */
+                              boolean outOfCompetition) {
     }
 
     public record RoundView(LocalDate week, RoundStatus status, RulesDto rules, List<MatchView> matches,
@@ -139,7 +141,12 @@ public final class RoundDtos {
                                String title, Instant lastKickoff, boolean friendly,
                                List<String> competitions, String winner,
                                /** Сезон тура: «2026/2027». По нему сыгранные туры и разложены. */
-                               String season) {
+                               String season,
+                               /**
+                                * Сколько человек выбрали этот тур вне конкурса. Постоянные
+                                * участники вне конкурса не в счёт: это не новость тура.
+                                */
+                               int outOfCompetition) {
     }
 
     public record Entry(@NotNull Long matchId,

@@ -32,6 +32,13 @@ public class GroupMember {
     @Column(name = "helper", nullable = false)
     private boolean helper = false;
 
+    /**
+     * Всегда вне конкурса: баллы идут в зачёт сезона, шаурма — мимо, и отмечать это
+     * каждый тур не нужно. Для тех, кто играет, но шаурму купить или съесть не может.
+     */
+    @Column(name = "always_exhibition", nullable = false)
+    private boolean alwaysExhibition = false;
+
     protected GroupMember() {
     }
 
@@ -47,6 +54,12 @@ public class GroupMember {
     }
 
     public boolean isHelper() { return helper; }
+
+    public void setAlwaysExhibition(boolean alwaysExhibition) {
+        this.alwaysExhibition = alwaysExhibition;
+    }
+
+    public boolean isAlwaysExhibition() { return alwaysExhibition; }
 
     public GroupMemberId getId() { return id; }
     public FriendGroup getGroup() { return group; }

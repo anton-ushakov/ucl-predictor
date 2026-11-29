@@ -10,6 +10,9 @@ public interface RoundExhibitionRepository extends JpaRepository<RoundExhibition
 
     List<RoundExhibition> findByGroupIdAndRoundKey(Long groupId, LocalDate roundKey);
 
+    /** Все отметки группы разом: для списка туров, где нужен счёт по каждому. */
+    List<RoundExhibition> findByGroupId(Long groupId);
+
     Optional<RoundExhibition> findByGroupIdAndRoundKeyAndUserId(Long groupId, LocalDate roundKey,
                                                                 Long userId);
 }

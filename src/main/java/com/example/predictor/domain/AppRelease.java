@@ -34,11 +34,20 @@ public class AppRelease {
     @Column(name = "created_by")
     private Long createdBy;
 
+    /** Контрольная сумма файла: по ней приложение ловит недокачанный apk. */
+    @Column(name = "sha256")
+    private String sha256;
+
+    /** Отпечаток сертификата подписи: по нему видно, что ключ сборки сменился. */
+    @Column(name = "signer_sha256")
+    private String signerSha256;
+
     protected AppRelease() {
     }
 
     public AppRelease(int versionCode, String versionName, String note, String fileName,
-                      long sizeBytes, Instant createdAt, Long createdBy) {
+                      long sizeBytes, Instant createdAt, Long createdBy,
+                      String sha256, String signerSha256) {
         this.versionCode = versionCode;
         this.versionName = versionName;
         this.note = note;
@@ -46,17 +55,21 @@ public class AppRelease {
         this.sizeBytes = sizeBytes;
         this.createdAt = createdAt;
         this.createdBy = createdBy;
+        this.sha256 = sha256;
+        this.signerSha256 = signerSha256;
     }
 
     /** Ту же версию выложили заново: сведения обновляем, строку не плодим. */
     public void replace(String versionName, String note, String fileName, long sizeBytes,
-                        Instant createdAt, Long createdBy) {
+                        Instant createdAt, Long createdBy, String sha256, String signerSha256) {
         this.versionName = versionName;
         this.note = note;
         this.fileName = fileName;
         this.sizeBytes = sizeBytes;
         this.createdAt = createdAt;
         this.createdBy = createdBy;
+        this.sha256 = sha256;
+        this.signerSha256 = signerSha256;
     }
 
     public Long getId() { return id; }
@@ -67,4 +80,6 @@ public class AppRelease {
     public long getSizeBytes() { return sizeBytes; }
     public Instant getCreatedAt() { return createdAt; }
     public Long getCreatedBy() { return createdBy; }
+    public String getSha256() { return sha256; }
+    public String getSignerSha256() { return signerSha256; }
 }

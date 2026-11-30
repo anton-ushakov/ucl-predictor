@@ -89,8 +89,9 @@ public class ReleaseController {
             @RequestParam("versionName") String versionName,
             @RequestParam(value = "note", required = false) String note,
             @RequestParam(value = "link", required = false) String link,
-            @RequestParam(value = "announce", defaultValue = "true") boolean announce) {
+            @RequestParam(value = "announce", defaultValue = "true") boolean announce,
+            @RequestParam(value = "force", defaultValue = "false") boolean force) {
         AppUser user = auth.authenticate(authorization);
-        return releases.publish(user, file, versionCode, versionName, note, link, announce);
+        return releases.publish(user, file, versionCode, versionName, note, link, announce, force);
     }
 }

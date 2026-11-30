@@ -38,12 +38,16 @@ public class ReleaseService {
     /** Любой apk — это zip, а zip всегда начинается с этих четырёх байт. */
     private static final byte[] ZIP_MAGIC = {0x50, 0x4B, 0x03, 0x04};
 
-    /** Сведения о последней версии для экрана обновления. */
+    /**
+     * Сведения о последней версии для экрана обновления. sha256 приложение сверяет после
+     * скачивания: недокачанный файл Android отвергает тем же «Возникла проблема с файлом
+     * приложения», что и чужую подпись, и без суммы эти случаи не различить.
+     */
     public record ReleaseDto(boolean available, int versionCode, String versionName, String note,
-                             long sizeBytes, Instant publishedAt) {
+                             long sizeBytes, Instant publishedAt, String sha256) {
 
         static ReleaseDto none() {
-            return new ReleaseDto(false, 0, "", null, 0, null);
+            return new ReleaseDto(false, 0, "", null, 0, null, null);
         }
     }
 
@@ -68,7 +72,7 @@ public class ReleaseService {
     public ReleaseDto latest() {
         return releases.findTopByOrderByVersionCodeDesc()
                 .map(r -> new ReleaseDto(true, r.getVersionCode(), r.getVersionName(), r.getNote(),
-                        r.getSizeBytes(), r.getCreatedAt()))
+                        r.getSizeBytes(), r.getCreatedAt(), r.getSha256()))
                 .orElseGet(ReleaseDto::none);
     }
 
@@ -100,6 +104,17 @@ public class ReleaseService {
     @Transactional
     public PublishResult publish(AppUser user, MultipartFile file, int versionCode,
                                  String versionName, String note, String link, boolean announce) {
+        return publish(user, file, versionCode, versionName, note, link, announce, false);
+    }
+
+    /**
+     * То же, но force=true разрешает выложить сборку с другой подписью. Нужно один раз,
+     * когда ключ меняют нарочно: все участники после этого ставят приложение заново.
+     */
+    @Transactional
+    public PublishResult publish(AppUser user, MultipartFile file, int versionCode,
+                                 String versionName, String note, String link, boolean announce,
+                                 boolean force) {
         admin.require(user);
         if (versionCode <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Непонятный номер версии");
@@ -126,13 +141,37 @@ public class ReleaseService {
 
         String fileName = "shaurma-" + versionCode + ".apk";
         Instant now = Instant.now();
+
+        // Сначала кладём во временный файл и смотрим, что это за сборка. Выложить то,
+        // что друзья не смогут поставить, — хуже, чем не выложить вовсе: оповещение уже
+        // ушло, а установка падает с невнятным «Возникла проблема с файлом приложения».
+        Path temp;
+        ApkInfo.Facts facts;
         try {
             Files.createDirectories(dir);
+            temp = Files.createTempFile(dir, "upload-", ".apk");
             try (InputStream in = file.getInputStream()) {
-                Files.copy(in, dir.resolve(fileName), StandardCopyOption.REPLACE_EXISTING);
+                Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
             }
+            facts = ApkInfo.read(temp);
         } catch (IOException e) {
             log.error("Не удалось сохранить apk", e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Сервер не смог сохранить файл: " + e.getMessage());
+        }
+
+        try {
+            checkSignature(facts, versionCode, force);
+        } catch (RuntimeException e) {
+            deleteQuietly(temp);
+            throw e;
+        }
+
+        try {
+            Files.move(temp, dir.resolve(fileName), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            deleteQuietly(temp);
+            log.error("Не удалось положить apk на место", e);
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "Сервер не смог сохранить файл: " + e.getMessage());
         }
@@ -142,9 +181,10 @@ public class ReleaseService {
         AppRelease release = releases.findByVersionCode(versionCode).orElse(null);
         if (release == null) {
             release = new AppRelease(versionCode, name, cleanNote, fileName, file.getSize(), now,
-                    user.getId());
+                    user.getId(), facts.sha256(), facts.fingerprint());
         } else {
-            release.replace(name, cleanNote, fileName, file.getSize(), now, user.getId());
+            release.replace(name, cleanNote, fileName, file.getSize(), now, user.getId(),
+                    facts.sha256(), facts.fingerprint());
         }
         releases.save(release);
         log.info("Выложена версия {} ({}), {} КБ", name, versionCode, file.getSize() / 1024);
@@ -155,6 +195,64 @@ public class ReleaseService {
             message = message + ". " + sent.message();
         }
         return new PublishResult(versionCode, name, file.getSize(), message);
+    }
+
+    /**
+     * Подпись сборки: есть ли она вообще и та ли, что у предыдущей версии.
+     *
+     * Android ставит обновление поверх только при совпадающей подписи. Неподписанная
+     * сборка (app-release-unsigned.apk из Gradle) и сборка с новым ключом одинаково
+     * падают у друзей, а у того, кто выкладывает, всё хорошо: он ставит из студии.
+     */
+    private void checkSignature(ApkInfo.Facts facts, int versionCode, boolean force) {
+        if (!facts.signed()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Эта сборка не подписана: Android откажется её ставить. Скорее всего "
+                            + "выложен app-release-unsigned.apk. Соберите подписанную сборку "
+                            + "(Build → Generate Signed App Bundle / APK) или возьмите debug-apk, "
+                            + "которым пользовались раньше");
+        }
+        if (force || facts.fingerprint() == null) {
+            return;
+        }
+        AppRelease previous = releases.findTopByOrderByVersionCodeDesc()
+                .filter(r -> r.getVersionCode() != versionCode)
+                .orElse(null);
+        if (previous == null) {
+            return;
+        }
+        String was = previous.getSignerSha256();
+        if (was == null) {
+            // Сборки, выложенные до этой проверки, отпечатка не хранят: считаем его на
+            // месте, чтобы первая же выкладка после обновления сервера тоже проверялась.
+            was = signerOf(dir.resolve(previous.getFileName()));
+        }
+        if (was != null && !was.equals(facts.fingerprint())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Эта сборка подписана другим ключом, чем версия "
+                            + previous.getVersionName()
+                            + ". Поверх неё она не поставится: Android покажет «Возникла "
+                            + "проблема с файлом приложения». Выложите сборку с прежним ключом "
+                            + "или, если ключ сменён нарочно, повторите с force=true — тогда "
+                            + "всем придётся удалить приложение и поставить заново");
+        }
+    }
+
+    /** Отпечаток подписи уже лежащего файла. null — файла нет или подпись не разобрать. */
+    private static String signerOf(Path file) {
+        try {
+            return Files.isReadable(file) ? ApkInfo.read(file).fingerprint() : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static void deleteQuietly(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            log.warn("Не удалось убрать временный файл {}", file, e);
+        }
     }
 
     private static void checkApk(MultipartFile file) {

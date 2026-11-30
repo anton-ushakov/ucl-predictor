@@ -257,28 +257,45 @@ public class TopMatchesService {
      * выходными.
      */
     public List<Bundle> bundles() {
-        return bundleUp(picks(), time.zone());
+        Candidates candidates = candidates();
+        return bundleUp(candidates.picks(), candidates.starts(), time.zone());
     }
 
     /** Та же раскладка отдельно от базы: по ней и проверяется правило. */
     static List<Bundle> bundleUp(List<Pick> all, ZoneId zone) {
+        return bundleUp(all, Map.of(), zone);
+    }
+
+    /**
+     * starts — когда на самом деле начался каждый тур чемпионата, включая уже сыгранные
+     * матчи. Без этого тур, у которого остались только поздние матчи, выглядит начавшимся
+     * позже и склеивается с чужим туром середины недели. Туры без единого подходящего
+     * матча тоже участвуют: по ним тур подборки сохраняет своё имя и не задваивается.
+     */
+    static List<Bundle> bundleUp(List<Pick> all, Map<String, Instant> starts, ZoneId zone) {
         // матчи одного тура одного чемпионата — вместе
         Map<String, List<Pick>> byLeagueRound = new LinkedHashMap<>();
         for (Pick pick : all) {
-            String code = codeOf(pick.match());
-            String matchday = pick.matchday() == null
-                    ? "d" + LocalDate.ofInstant(pick.match().getKickoffAt(), zone)
-                    : String.valueOf(pick.matchday());
-            byLeagueRound.computeIfAbsent(code + ":" + matchday, k -> new ArrayList<>()).add(pick);
+            String key = roundKeyOf(codeOf(pick.match()), pick.matchday(),
+                    pick.match().getKickoffAt(), zone);
+            byLeagueRound.computeIfAbsent(key, k -> new ArrayList<>()).add(pick);
+        }
+
+        Map<String, Instant> allStarts = new LinkedHashMap<>(starts);
+        for (Map.Entry<String, List<Pick>> e : byLeagueRound.entrySet()) {
+            for (Pick pick : e.getValue()) {
+                allStarts.merge(e.getKey(), pick.match().getKickoffAt(),
+                        (a, b) -> a.isBefore(b) ? a : b);
+            }
         }
 
         List<LeagueRound> leagueRounds = new ArrayList<>();
-        for (Map.Entry<String, List<Pick>> e : byLeagueRound.entrySet()) {
+        for (Map.Entry<String, Instant> e : allStarts.entrySet()) {
             String[] parts = e.getKey().split(":", 2);
-            List<Pick> picks = new ArrayList<>(e.getValue());
+            List<Pick> picks = new ArrayList<>(
+                    byLeagueRound.getOrDefault(e.getKey(), List.of()));
             picks.sort(Comparator.comparing(p -> p.match().getKickoffAt()));
-            leagueRounds.add(new LeagueRound(parts[0], parts[1], picks,
-                    picks.get(0).match().getKickoffAt()));
+            leagueRounds.add(new LeagueRound(parts[0], parts[1], picks, e.getValue()));
         }
         leagueRounds.sort(Comparator.comparing(LeagueRound::start));
 
@@ -304,9 +321,21 @@ public class TopMatchesService {
 
         List<Bundle> bundles = new ArrayList<>();
         for (List<LeagueRound> group : groups) {
+            // Имя тура подборки — по самому раннему туру чемпионата в нём, даже если
+            // все его матчи уже сыграны: по этому имени тур и узнаётся при следующем
+            // прогоне, и понедельничные матчи попадают в субботний тур, а не в новый.
             LeagueRound first = group.get(0);
+            List<LeagueRound> withPicks = new ArrayList<>();
+            for (LeagueRound round : group) {
+                if (!round.picks().isEmpty()) {
+                    withPicks.add(round);
+                }
+            }
+            if (withPicks.isEmpty()) {
+                continue;
+            }
             bundles.add(new Bundle("TOP:" + first.code() + "-" + first.matchday(),
-                    LocalDate.ofInstant(first.start(), zone), List.copyOf(group)));
+                    LocalDate.ofInstant(first.start(), zone), List.copyOf(withPicks)));
         }
         return bundles;
     }
@@ -389,8 +418,24 @@ public class TopMatchesService {
      */
     @Transactional(readOnly = true)
     public List<Pick> picks() {
+        return candidates().picks();
+    }
+
+    /**
+     * Матчи для отбора и настоящее начало каждого тура чемпионата.
+     *
+     * Начало считается по всем матчам тура, включая уже сыгранные. Иначе выходит так:
+     * суббота и воскресенье отыграны, в туре Италии остались два понедельничных матча —
+     * и по ним «тур Италии» начинается в понедельник, рядом с английским туром середины
+     * недели. На деле он начался в субботу и идёт вместе с прошлым туром Англии.
+     */
+    @Transactional(readOnly = true)
+    public Candidates candidates() {
         LocalDate from = time.currentWeek();
         LocalDate to = time.lastPredictableWeek().plusDays(6);
+        // двух недель назад хватает: тур чемпионата не растягивается дольше
+        LocalDate earlier = from.minusWeeks(2);
+        Map<String, Instant> starts = new LinkedHashMap<>();
         List<Pick> picks = new ArrayList<>();
         for (Competition competition : competitions.findByEnabledTrueOrderBySortOrderAscNameAsc()) {
             if (competition.getCode() == null || !LEAGUES.contains(competition.getCode())) {
@@ -401,7 +446,14 @@ public class TopMatchesService {
                 // таблицы ещё нет — без неё правило не посчитать
                 continue;
             }
-            for (FootballMatch m : matches.findForSelection(competition.getId(), null, from, to)) {
+            for (FootballMatch m
+                    : matches.findForSelection(competition.getId(), null, earlier, to)) {
+                if (m.getKickoffAt() == null) {
+                    continue;
+                }
+                String key = roundKeyOf(competition.getCode(), m.getMatchday(), m.getKickoffAt(),
+                        time.zone());
+                starts.merge(key, m.getKickoffAt(), (a, b) -> a.isBefore(b) ? a : b);
                 if (m.getStatus() != MatchStatus.SCHEDULED) {
                     continue;
                 }
@@ -416,7 +468,22 @@ public class TopMatchesService {
         // сначала самые заметные пары: второй с третьим впереди второго с восьмым
         picks.sort(Comparator.comparingInt(Pick::placesSum)
                 .thenComparing(p -> p.match().getKickoffAt()));
-        return picks;
+        return new Candidates(picks, starts);
+    }
+
+    /**
+     * Матчи для отбора и начало каждого тура чемпионата: «PL:13» → суббота, 15:00.
+     * Туры без подходящих матчей в starts тоже есть — по ним тур подборки узнаёт себя.
+     */
+    public record Candidates(List<Pick> picks, Map<String, Instant> starts) {
+    }
+
+    /** Ключ тура чемпионата. Без номера тура (кубки) — по дню матча. */
+    static String roundKeyOf(String code, Integer matchday, Instant kickoff, ZoneId zone) {
+        String league = code == null ? "X" : code;
+        return league + ":" + (matchday == null
+                ? "d" + LocalDate.ofInstant(kickoff, zone)
+                : String.valueOf(matchday));
     }
 
     /** Место каждой команды в таблице своего чемпионата: номер команды у источника → место. */

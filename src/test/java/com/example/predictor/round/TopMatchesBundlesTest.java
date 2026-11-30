@@ -7,7 +7,9 @@ import com.example.predictor.domain.Competition;
 import com.example.predictor.domain.FootballMatch;
 import java.lang.reflect.Field;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -49,9 +51,11 @@ class TopMatchesBundlesTest {
         return new TopMatchesService.Pick(match(code, matchday, kickoff), 8, matchday);
     }
 
+    private static final ZoneId ZONE = ZoneId.of("Europe/Moscow");
+
     /** Та же раскладка, что внутри сервиса, но без базы: проверяем именно правило. */
     private static List<TopMatchesService.Bundle> bundles(List<TopMatchesService.Pick> picks) {
-        return TopMatchesService.bundleUp(picks, java.time.ZoneId.of("Europe/Moscow"));
+        return TopMatchesService.bundleUp(picks, ZONE);
     }
 
     @Test
@@ -96,6 +100,37 @@ class TopMatchesBundlesTest {
                 pick("PL", 14, "2026-11-28T15:00:00Z")));
 
         assertEquals("TOP:BL1-12", bundles.get(0).sourceKey());
+    }
+
+    @Test
+    void roundThatStartedEarlierDoesNotJoinAMidweekRound() {
+        // Суббота и воскресенье отыграны, в туре Италии остались два понедельничных
+        // матча. Тур начался в субботу — значит он идёт с прошлым туром Англии, а не с
+        // английским туром середины недели, который начинается во вторник.
+        List<TopMatchesService.Pick> picks = List.of(
+                pick("SA", 13, "2026-11-30T19:45:00Z"),
+                pick("PL", 13, "2026-12-01T19:45:00Z"));
+        Map<String, Instant> starts = Map.of(
+                "SA:13", Instant.parse("2026-11-28T14:00:00Z"),
+                "PL:12", Instant.parse("2026-11-28T12:30:00Z"),
+                "PL:13", Instant.parse("2026-12-01T19:45:00Z"));
+
+        List<TopMatchesService.Bundle> bundles =
+                TopMatchesService.bundleUp(picks, starts, ZONE);
+
+        assertEquals(2, bundles.size());
+        // субботний тур подборки узнаётся по прошлому туру Англии, хоть он и сыгран
+        assertEquals("TOP:PL-12", bundles.get(0).sourceKey());
+        assertEquals(1, bundles.get(0).picks(8).size());
+        assertEquals("TOP:PL-13", bundles.get(1).sourceKey());
+    }
+
+    @Test
+    void roundWithoutAnyLiveMatchesGivesNoBundle() {
+        // всё сыграно: тур подборки не нужен, а имя его всё равно не пропадёт
+        List<TopMatchesService.Bundle> bundles = TopMatchesService.bundleUp(List.of(),
+                Map.of("PL:12", Instant.parse("2026-11-28T12:30:00Z")), ZONE);
+        assertTrue(bundles.isEmpty());
     }
 
     @Test

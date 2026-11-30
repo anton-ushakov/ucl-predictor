@@ -35,15 +35,21 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * «Топ-матчи»: подборка самых интересных матчей пяти больших чемпионатов.
  *
- * Правило простое и честное: берём матч, если сумма мест его команд в своей таблице не
- * больше десяти. Второй против восьмого — десять, идёт; третий против шестого — девять,
- * идёт; десятый против двенадцатого — нет. Так в тур попадают дерби лидеров и не попадают
- * игры из середины таблицы, и список не зависит от чьего-то вкуса.
+ * Правило относительное, а не пороговое: в каждом чемпионате считаем сумму мест обеих
+ * команд для каждой пары тура и берём три пары с наименьшей суммой. Второй с третьим
+ * впереди второго с восьмым, и список не зависит от чьего-то вкуса.
+ *
+ * Раньше брался порог — сумма не больше десяти. Он подводил ровно тогда, когда нужен:
+ * в тур, где лидеры играют со слабыми соперниками, не проходил никто, и подборки не
+ * было вовсе. Три лучшие пары есть всегда, какой бы ни выдался тур.
+ *
+ * Если в туре подборки набралось меньше восьми матчей — такое бывает, когда играют
+ * один-два чемпионата, — добираем следующие по силе пары, по одной из чемпионата, пока
+ * не наберётся восемь: на трёх матчах прогноз не чувствуется туром.
  *
  * Ориентир — номер тура чемпионата, а не календарь: тур Англии бывает растянут с пятницы на
  * вторник, и делить его по неделям бессмысленно. Матчи разных стран с одним и тем же номером
- * тура попадают в один тур группы: на пять чемпионатов это обычно три-шесть матчей — как раз
- * на один вечер прогнозов.
+ * тура попадают в один тур группы.
  */
 @Service
 public class TopMatchesService {
@@ -53,8 +59,18 @@ public class TopMatchesService {
     /** Коды чемпионатов, из которых собираем подборку. */
     static final List<String> LEAGUES = List.of("PL", "PD", "SA", "FL1", "BL1");
 
-    /** Сумма мест команд, при которой матч считается топовым. */
-    static final int MAX_PLACES_SUM = 10;
+    /**
+     * Сколько матчей берём из каждого чемпионата: три пары с наименьшей суммой мест.
+     * Порог на саму сумму не годился — в неделю, когда лидеры играют со слабыми, он
+     * не пропускал никого, и тура не было вовсе.
+     */
+    static final int TOP_PER_LEAGUE = 3;
+
+    /**
+     * Меньше этого матчей в туре быть не должно: на трёх-четырёх прогноз не чувствуется
+     * туром. Не хватило — добираем следующие по силе пары, по одной из чемпионата.
+     */
+    static final int MIN_MATCHES = 8;
 
     /** Название тура с подборкой. */
     static final String TITLE = "Топ-матчи";
@@ -153,8 +169,7 @@ public class TopMatchesService {
         if (candidates == 0) {
             return "ни один из пяти чемпионатов не включён в турнирах";
         }
-        return "таблицы есть, но ни в одной паре сумма мест не укладывается в "
-                + MAX_PLACES_SUM;
+        return "таблицы есть, но ближайших матчей этих чемпионатов пока не загружено";
     }
 
     /** Собирает подборку для одной группы. */
@@ -196,7 +211,7 @@ public class TopMatchesService {
     }
 
     /** Тур одного чемпионата: его номер и матчи подборки из него. */
-    private record LeagueRound(String code, String matchday, List<Pick> picks, Instant start) {
+    record LeagueRound(String code, String matchday, List<Pick> picks, Instant start) {
     }
 
     /**
@@ -257,16 +272,69 @@ public class TopMatchesService {
 
         List<Bundle> bundles = new ArrayList<>();
         for (List<LeagueRound> group : groups) {
-            List<Pick> picks = new ArrayList<>();
-            for (LeagueRound round : group) {
-                picks.addAll(round.picks());
-            }
-            picks.sort(Comparator.comparing(p -> p.match().getKickoffAt()));
+            List<Pick> picks = select(group);
             LeagueRound first = group.get(0);
             bundles.add(new Bundle("TOP:" + first.code() + "-" + first.matchday(),
                     LocalDate.ofInstant(first.start(), zone), picks));
         }
         return bundles;
+    }
+
+    /**
+     * Какие матчи попадут в тур подборки.
+     *
+     * Из каждого чемпионата — три пары с наименьшей суммой мест: это его главные матчи
+     * тура, и считается она внутри своего чемпионата, где второй с третьим и есть вершина.
+     * Дальше смотрим, сколько матчей вышло всего: меньше восьми — добираем следующие по
+     * силе пары, по одной, начиная с самой заметной, пока не наберётся восемь. Так тур
+     * недели, где играет один-два чемпионата, не превращается в три матча.
+     */
+    static List<Pick> select(List<LeagueRound> group) {
+        Map<String, List<Pick>> byLeague = new LinkedHashMap<>();
+        for (LeagueRound round : group) {
+            List<Pick> sorted = new ArrayList<>(round.picks());
+            sorted.sort(Comparator.comparingInt(Pick::placesSum)
+                    .thenComparing(p -> p.match().getKickoffAt()));
+            byLeague.merge(round.code(), sorted, (a, b) -> {
+                a.addAll(b);
+                a.sort(Comparator.comparingInt(Pick::placesSum)
+                        .thenComparing(p -> p.match().getKickoffAt()));
+                return a;
+            });
+        }
+
+        List<Pick> chosen = new ArrayList<>();
+        Map<String, Integer> taken = new HashMap<>();
+        for (Map.Entry<String, List<Pick>> e : byLeague.entrySet()) {
+            int count = Math.min(TOP_PER_LEAGUE, e.getValue().size());
+            chosen.addAll(e.getValue().subList(0, count));
+            taken.put(e.getKey(), count);
+        }
+
+        while (chosen.size() < MIN_MATCHES) {
+            String bestLeague = null;
+            Pick best = null;
+            for (Map.Entry<String, List<Pick>> e : byLeague.entrySet()) {
+                int next = taken.get(e.getKey());
+                if (next >= e.getValue().size()) {
+                    continue;
+                }
+                Pick candidate = e.getValue().get(next);
+                if (best == null || candidate.placesSum() < best.placesSum()) {
+                    best = candidate;
+                    bestLeague = e.getKey();
+                }
+            }
+            if (best == null) {
+                // матчи кончились: восьми не набралось, но что есть — то есть
+                break;
+            }
+            chosen.add(best);
+            taken.merge(bestLeague, 1, Integer::sum);
+        }
+
+        chosen.sort(Comparator.comparing(p -> p.match().getKickoffAt()));
+        return chosen;
     }
 
     private static boolean sameLeague(List<LeagueRound> group, String code) {
@@ -284,8 +352,9 @@ public class TopMatchesService {
     }
 
     /**
-     * Матчи, прошедшие правило суммы мест, из всех пяти чемпионатов. Считается один раз на
-     * прогон и годится для всех групп: правило от группы не зависит.
+     * Все ближайшие матчи пяти чемпионатов с посчитанной суммой мест. Отбор идёт позже,
+     * внутри тура: три лучшие пары чемпионата зависят от того, какие матчи с ним в одном
+     * туре, а не от общего списка. Считается один раз на прогон и годится для всех групп.
      */
     @Transactional(readOnly = true)
     public List<Pick> picks() {
@@ -310,10 +379,7 @@ public class TopMatchesService {
                 if (home == null || away == null) {
                     continue;
                 }
-                int sum = home + away;
-                if (sum <= MAX_PLACES_SUM) {
-                    picks.add(new Pick(m, sum, m.getMatchday()));
-                }
+                picks.add(new Pick(m, home + away, m.getMatchday()));
             }
         }
         // сначала самые заметные пары: второй с третьим впереди второго с восьмым

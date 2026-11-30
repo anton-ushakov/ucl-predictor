@@ -81,6 +81,7 @@ public class RoundService {
     private final com.example.predictor.feed.TeamFormService teamForm;
     private final SeasonService seasons;
     private final com.example.predictor.repository.GroupSeasonRepository seasonRepository;
+    private final com.example.predictor.repository.MatchRepository matchRepository;
 
     public RoundService(GroupAccess access, RulesService rulesService,
                         PredictionRepository predictions, RoundResultRepository results,
@@ -94,8 +95,10 @@ public class RoundService {
                         com.example.predictor.repository.HeadToHeadRepository headToHead,
                         com.example.predictor.feed.TeamFormService teamForm,
                         SeasonService seasons,
-                        com.example.predictor.repository.GroupSeasonRepository seasonRepository) {
+                        com.example.predictor.repository.GroupSeasonRepository seasonRepository,
+                        com.example.predictor.repository.MatchRepository matchRepository) {
         this.seasonRepository = seasonRepository;
+        this.matchRepository = matchRepository;
         this.seasons = seasons;
         this.teamForm = teamForm;
         this.groupRounds = groupRounds;
@@ -292,6 +295,9 @@ public class RoundService {
                     "В этом туре пока нет матчей: владелец группы ещё не выбрал их");
         }
 
+        // какой тур чемпионата идёт в эти дни: по нему отсеиваются номера перенесённых матчей
+        Map<Long, Integer> matchdayNorm = usualMatchdays(weekMatches);
+
         Rules rules = rulesService.rulesFor(group, week);
         boolean frozen = rulesService.isFrozen(groupId, week);
         TeamNameMap teamLabels = teamNames.mapFor(group);
@@ -400,7 +406,7 @@ public class RoundService {
                     m.getCompetition() == null ? null : m.getCompetition().getShortName(),
                     m.getHomeCrest(), m.getAwayCrest(),
                     m.getKickoffAt(), lockAt,
-                    StageLabels.of(m.getStage()), m.getMatchday(), m.getStatus(),
+                    StageLabels.of(m.getStage()), matchdayOf(m, matchdayNorm), m.getStatus(),
                     counted ? m.scoreHome(info.basis()) : null, counted ? m.scoreAway(info.basis()) : null,
                     m.getLiveHome(), m.getLiveAway(),
                     detail, summaryOf(forMatch, mine, visible), info.kind().name(), decision, isOpen, locked, forMatch.size(), memberList.size(), myView, visible, others,
@@ -770,6 +776,63 @@ public class RoundService {
 
     private static String formKey(Long competitionId, String team) {
         return competitionId + "\u0000" + team;
+    }
+
+    /**
+     * Номер тура чемпионата — но только если он подходит к этим дням.
+     *
+     * Перенесённый матч источник помечает номером своего исходного тура: в начале декабря
+     * среди туров 14–15 попадается матч «тур 23», сыгранный раньше срока. Писать такое в
+     * заголовке «Испания, тур 23» нельзя — это выглядит ошибкой. Номер далеко от
+     * обычного для этих дней — не показываем его вовсе, остаётся просто «Испания».
+     */
+    private static Integer matchdayOf(FootballMatch m, Map<Long, Integer> normal) {
+        if (m.getMatchday() == null || m.getCompetition() == null) {
+            return m.getMatchday();
+        }
+        Integer usual = normal.get(m.getCompetition().getId());
+        if (usual == null) {
+            return m.getMatchday();
+        }
+        return Math.abs(m.getMatchday() - usual) > MATCHDAY_SPREAD ? null : m.getMatchday();
+    }
+
+    /** На сколько номер тура может отличаться от обычного для этих дней. */
+    private static final int MATCHDAY_SPREAD = 2;
+
+    /**
+     * Какой тур каждого чемпионата идёт в эти дни: серединное значение номеров за
+     * ближайшие десять дней в обе стороны. Серединное, а не среднее: пара перенесённых
+     * матчей с далёким номером не должна сдвигать ориентир.
+     */
+    private Map<Long, Integer> usualMatchdays(List<FootballMatch> roundMatches) {
+        Map<Long, Integer> usual = new HashMap<>();
+        Instant from = null;
+        Instant to = null;
+        Set<Long> competitionIds = new HashSet<>();
+        for (FootballMatch m : roundMatches) {
+            if (m.getKickoffAt() == null || m.getCompetition() == null) {
+                continue;
+            }
+            competitionIds.add(m.getCompetition().getId());
+            from = from == null || m.getKickoffAt().isBefore(from) ? m.getKickoffAt() : from;
+            to = to == null || m.getKickoffAt().isAfter(to) ? m.getKickoffAt() : to;
+        }
+        if (from == null) {
+            return usual;
+        }
+        Instant start = from.minus(java.time.Duration.ofDays(10));
+        Instant end = to.plus(java.time.Duration.ofDays(10));
+        for (Long competitionId : competitionIds) {
+            List<Integer> days = new ArrayList<>(
+                    matchRepository.findMatchdaysOf(competitionId, start, end));
+            if (days.isEmpty()) {
+                continue;
+            }
+            days.sort(Integer::compareTo);
+            usual.put(competitionId, days.get(days.size() / 2));
+        }
+        return usual;
     }
 
     private static RoundDtos.HeadToHeadView headToHeadOf(

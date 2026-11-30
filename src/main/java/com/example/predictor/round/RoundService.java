@@ -215,10 +215,27 @@ public class RoundService {
                     playable.add(m.getId());
                 }
             }
+            // Готов — у кого есть прогноз на каждый матч. Начал — у кого есть хоть один:
+            // без этого числа тур, где половина состава добавилась позже, выглядит как
+            // тур, к которому никто не притронулся.
             int ready = 0;
+            int started2 = 0;
             for (GroupMember gm : memberList) {
                 Set<Long> his = matchesByUser.get(gm.getUser().getId());
-                if (!playable.isEmpty() && his != null && his.containsAll(playable)) {
+                if (his == null || playable.isEmpty()) {
+                    continue;
+                }
+                boolean any = false;
+                for (Long id : playable) {
+                    if (his.contains(id)) {
+                        any = true;
+                        break;
+                    }
+                }
+                if (any) {
+                    started2++;
+                }
+                if (his.containsAll(playable)) {
                     ready++;
                 }
             }
@@ -234,7 +251,7 @@ public class RoundService {
                     friendly.contains(week), competitions, winnerOf(winners.get(week)),
                     Seasons.of(seasonDay(week, e.getValue().get(0).getKickoffAt()),
                             groupSeasons),
-                    outOfByRound.getOrDefault(week, 0)));
+                    outOfByRound.getOrDefault(week, 0), started2));
         }
 
         // Пустые туры показываются только тому, кто собирает состав: ему нужно место, куда
@@ -247,7 +264,7 @@ public class RoundService {
                             0, memberList.size(), canSelect, titles.get(week), null,
                             friendly.contains(week), List.of(), null,
                             Seasons.of(week, groupSeasons),
-                            outOfByRound.getOrDefault(week, 0)));
+                            outOfByRound.getOrDefault(week, 0), 0));
                 }
             }
         }

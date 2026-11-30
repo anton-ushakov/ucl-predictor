@@ -146,7 +146,12 @@ public final class RoundDtos {
                                 * Сколько человек выбрали этот тур вне конкурса. Постоянные
                                 * участники вне конкурса не в счёт: это не новость тура.
                                 */
-                               int outOfCompetition) {
+                               int outOfCompetition,
+                               /**
+                                * Сколько человек начали тур: есть хоть один прогноз.
+                                * membersPredicted считает только тех, кто сдал весь тур.
+                                */
+                               int membersStarted) {
     }
 
     public record Entry(@NotNull Long matchId,

@@ -146,16 +146,6 @@ public interface MatchRepository extends JpaRepository<FootballMatch, Long> {
             + "where m.awayTeamId is not null and m.awayTeam is not null")
     List<Object[]> findAwayTeamIdsAndNames();
 
-    /**
-     * Номера туров этого турнира за промежуток: по ним видно, какой тур идёт в эти дни.
-     * Матч, у которого номер сильно отличается, — перенесённый с другого тура.
-     */
-    @Query("select m.matchday from FootballMatch m where m.competition.id = :competitionId "
-            + "and m.matchday is not null and m.kickoffAt between :from and :to")
-    List<Integer> findMatchdaysOf(@Param("competitionId") Long competitionId,
-                                  @Param("from") java.time.Instant from,
-                                  @Param("to") java.time.Instant to);
-
     /** Сколько сыгранных матчей турнира у нас лежит: по ним и считается форма. */
     @Query("select count(m) from FootballMatch m "
             + "where m.competition.id = :competitionId and m.homeScore is not null "

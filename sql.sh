@@ -8,6 +8,8 @@
 #   ./sql.sh --pravila                — какие правила заморожены у каждого тура
 #   ./sql.sh --matchi                 — матчи за сутки: статус, счёт и когда их трогали
 #   ./sql.sh --forma                  — почему в таблицах турниров не у всех видна форма
+#   ./sql.sh --tur                    — состав ближайших туров: матчи, туры чемпионатов
+#   ./sql.sh --prognozy               — кто что загадал в ближайших турах
 #
 # Зачем скрипт: порт базы наружу не открыт — её видит только приложение, —
 # поэтому pgAdmin с ноутбука подключается не к ней, а к своей, местной. Старые
@@ -93,11 +95,39 @@ JOIN competitions c ON c.id = s.competition_id
 GROUP BY c.id, c.short_name
 ORDER BY c.short_name;'
 
+# Что лежит в ближайших турах: из какого турнира матч и какой у него номер тура.
+# По этому и видно, если номер тура у источника разошёлся с действительностью.
+TUR='SELECT rm.round_week AS "тур группы", g.name AS "группа", c.short_name AS "турнир",
+       m.matchday AS "тур турнира",
+       m.home_team || $$ - $$ || m.away_team AS "матч",
+       to_char(m.kickoff_at, $$DD.MM HH24:MI$$) AS "начало", m.status AS "статус"
+FROM round_matches rm
+JOIN matches m ON m.id = rm.match_id
+JOIN friend_groups g ON g.id = rm.group_id
+LEFT JOIN competitions c ON c.id = m.competition_id
+WHERE rm.round_week >= current_date - 7
+ORDER BY rm.round_week, m.kickoff_at;'
+
+# Прогнозы ближайших туров вместе с туром, в котором матч лежит сейчас: по ним видно,
+# не потерялся ли прогноз при переносе матча из тура в тур.
+PROGNOZY='SELECT rm.round_week AS "тур", u.username AS "кто",
+       m.home_team || $$ - $$ || m.away_team AS "матч",
+       p.home_goals || $$:$$ || p.away_goals AS "прогноз",
+       to_char(p.created_at, $$DD.MM HH24:MI$$) AS "сохранён"
+FROM predictions p
+JOIN app_users u ON u.id = p.user_id
+JOIN matches m ON m.id = p.match_id
+LEFT JOIN round_matches rm ON rm.match_id = p.match_id AND rm.group_id = p.group_id
+WHERE m.kickoff_at >= now() - interval $$7 days$$
+ORDER BY rm.round_week NULLS FIRST, m.kickoff_at, u.username;'
+
 QUERY2=""
 case "$1" in
     --itogi)   QUERY="$ITOGI" ;;
     --matchi)  QUERY="$MATCHI" ;;
     --forma)   QUERY="$FORMA" ;;
+    --tur)     QUERY="$TUR" ;;
+    --prognozy) QUERY="$PROGNOZY" ;;
     --pravila) QUERY="$PRAVILA"; QUERY2="$SEYCHAS" ;;
     "")        QUERY="" ;;
     *)         QUERY="$1" ;;

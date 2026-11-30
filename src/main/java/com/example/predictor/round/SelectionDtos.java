@@ -53,7 +53,14 @@ public final class SelectionDtos {
                                 List<CompetitionDto> competitions, List<SelectableMatch> matches,
                                 String note,
                                 LocalDate roundKey, String roundTitle,
-                                boolean roundFriendly, List<RoundOption> rounds) {
+                                boolean roundFriendly, List<RoundOption> rounds,
+                                /** Весь состав тура, из всех турниров: нужен для переноса. */
+                                List<RoundMatchItem> roundMatches) {
+    }
+
+    /** Матч в составе тура: коротко, только чтобы выбрать его для переноса. */
+    public record RoundMatchItem(Long matchId, String homeTeam, String awayTeam,
+                                 Instant kickoffAt, String competition, boolean hasPredictions) {
     }
 
     /** Автосостав турнира: его матчи попадают в тур сами. */
@@ -79,9 +86,13 @@ public final class SelectionDtos {
     public record FriendlyRequest(@NotNull Boolean friendly) {
     }
 
-    /** Куда переносим матчи тура. */
+    /**
+     * Куда переносим матчи тура. matchIds пуст — переносим весь состав; иначе только
+     * отмеченные, а остальные остаются в прежнем туре.
+     */
     public record MoveRoundRequest(
-            @jakarta.validation.constraints.NotNull java.time.LocalDate targetRoundKey) {
+            @jakarta.validation.constraints.NotNull java.time.LocalDate targetRoundKey,
+            List<Long> matchIds) {
     }
 
     public record RenameRoundRequest(@Size(max = 60) String title) {

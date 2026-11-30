@@ -171,7 +171,33 @@ public class MatchSelectionService {
                 auto.contains(chosen.getId()), selected.size(),
                 all.stream().map(c -> toDto(c, auto)).toList(), views, note,
                 key, round == null ? null : round.getTitle(),
-                round != null && round.isFriendly(), roundOptions(groupId));
+                round != null && round.isFriendly(), roundOptions(groupId),
+                roundMatches(groupId, selectedIds, names));
+    }
+
+    /**
+     * Весь состав тура, из всех турниров сразу. На экране видно только матчи выбранного
+     * турнира, а переносить приходится тур целиком или выборочно — значит нужен полный
+     * список, иначе половина состава была бы не видна.
+     */
+    private List<SelectionDtos.RoundMatchItem> roundMatches(Long groupId, Set<Long> selectedIds,
+                                                            TeamNameMap names) {
+        if (selectedIds.isEmpty()) {
+            return List.of();
+        }
+        List<FootballMatch> list = matches.findAllById(selectedIds);
+        Set<Long> predicted = new HashSet<>(predictions.findPredictedMatchIds(groupId,
+                ids(list)));
+        List<SelectionDtos.RoundMatchItem> items = new ArrayList<>();
+        for (FootballMatch m : list) {
+            items.add(new SelectionDtos.RoundMatchItem(m.getId(), names.display(m.getHomeTeam()),
+                    names.display(m.getAwayTeam()), m.getKickoffAt(),
+                    m.getCompetition() == null ? null : m.getCompetition().getShortName(),
+                    predicted.contains(m.getId())));
+        }
+        items.sort(java.util.Comparator.comparing(SelectionDtos.RoundMatchItem::kickoffAt,
+                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
+        return items;
     }
 
     // ------------------------------------------------------------------ состав тура
@@ -317,7 +343,7 @@ public class MatchSelectionService {
      */
     @Transactional
     public SelectionDtos.RoundInfo moveRound(AppUser user, Long groupId, LocalDate roundKey,
-                                             LocalDate targetKey) {
+                                             LocalDate targetKey, List<Long> matchIds) {
         Membership ms = access.require(user, groupId);
         requireSelector(ms);
         if (roundKey.equals(targetKey)) {
@@ -336,10 +362,21 @@ public class MatchSelectionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Итоги одного из туров уже подведены: переносить матчи поздно");
         }
-        List<RoundMatch> moving = selection.findByGroupIdAndRoundWeek(groupId, roundKey);
-        if (moving.isEmpty()) {
+        List<RoundMatch> inRound = selection.findByGroupIdAndRoundWeek(groupId, roundKey);
+        if (inRound.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "В этом туре нет матчей");
+        }
+        // пустой список — переносим весь состав: так кнопка работает в один шаг
+        List<RoundMatch> moving = new ArrayList<>();
+        for (RoundMatch row : inRound) {
+            if (matchIds == null || matchIds.isEmpty() || matchIds.contains(row.getMatchId())) {
+                moving.add(row);
+            }
+        }
+        if (moving.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Ни один из отмеченных матчей в этом туре не найден");
         }
         if (target == null && selection.findByGroupIdAndRoundWeek(groupId, targetKey).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,
@@ -357,13 +394,15 @@ public class MatchSelectionService {
                 jokers.delete(joker);
             }
         }
-        if (source != null) {
+        // Запись тура убираем, только если он опустел: при выборочном переносе прежний
+        // тур остаётся жить со своими матчами и названием.
+        if (source != null && moving.size() == inRound.size()) {
             rounds.delete(source);
         }
         String title = target == null ? null : target.getTitle();
         return new SelectionDtos.RoundInfo(targetKey, title, target != null && target.isFriendly(),
-                "Перенесено матчей: " + moving.size()
-                        + ", прогнозы остались при них. Пустой тур удалён");
+                "Перенесено матчей: " + moving.size() + ", прогнозы остались при них"
+                        + (moving.size() == inRound.size() ? ". Пустой тур удалён" : ""));
     }
 
     /**

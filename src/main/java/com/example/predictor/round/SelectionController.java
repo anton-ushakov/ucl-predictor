@@ -110,7 +110,8 @@ public class SelectionController {
             @PathVariable("roundKey") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate roundKey,
             @Valid @RequestBody SelectionDtos.MoveRoundRequest request) {
         AppUser user = auth.authenticate(authorization);
-        return service.moveRound(user, groupId, roundKey, request.targetRoundKey());
+        return service.moveRound(user, groupId, roundKey, request.targetRoundKey(),
+                request.matchIds());
     }
 
     /** Удалить пустой тур: лишнюю карточку, в которой нет ни одного матча. */

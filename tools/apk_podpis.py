@@ -23,21 +23,115 @@ SIGNING_BLOCK_MAGIC = b"APK Sig Block 42"
 V1_SIGNATURE = re.compile(r"^META-INF/.*\.(RSA|DSA|EC)$", re.IGNORECASE)
 
 
-def has_signing_block(path: pathlib.Path) -> bool:
-    """Подпись v2/v3 живёт не в файлах архива, а в блоке перед центральным каталогом."""
-    data = path.read_bytes()
-    # конец центрального каталога ищем с конца: комментарий архива может быть любым
+# Опознавательные номера блоков: схема подписи v2, v3 и v3.1
+SCHEME_IDS = (0x7109871A, 0xF05368C0, 0x1B93AD61)
+
+
+def signing_block(data: bytes):
+    """
+    Блок подписи v2/v3 — он лежит между содержимым архива и центральным каталогом.
+
+    Устроен так: длина (8 байт), пары «длина + номер + значение», снова длина и
+    магическая строка. Отсюда и считаем: от конца каталога назад.
+    """
     eocd = data.rfind(b"PK\x05\x06")
     if eocd < 0:
-        return False
+        return None
     try:
         central_offset = struct.unpack_from("<I", data, eocd + 16)[0]
     except struct.error:
-        return False
-    if central_offset < len(SIGNING_BLOCK_MAGIC) + 8:
-        return False
-    tail = data[central_offset - 24:central_offset]
-    return SIGNING_BLOCK_MAGIC in tail
+        return None
+    if central_offset < 24 or central_offset > len(data):
+        return None
+    if data[central_offset - 16:central_offset] != SIGNING_BLOCK_MAGIC:
+        return None
+    size = struct.unpack_from("<Q", data, central_offset - 24)[0]
+    start = central_offset - size - 8
+    if start < 0 or struct.unpack_from("<Q", data, start)[0] != size:
+        return None
+    return data[start + 8:central_offset - 24]
+
+
+def pairs_of(block: bytes):
+    """Пары «номер — значение» внутри блока подписи."""
+    offset = 0
+    while offset + 12 <= len(block):
+        length = struct.unpack_from("<Q", block, offset)[0]
+        if length < 4 or offset + 8 + length > len(block):
+            return
+        number = struct.unpack_from("<I", block, offset + 8)[0]
+        yield number, block[offset + 12:offset + 8 + length]
+        offset += 8 + length
+
+
+def take(buffer: bytes, offset: int):
+    """Кусок с длиной впереди: четыре байта длины, дальше сами данные."""
+    if offset + 4 > len(buffer):
+        return None, len(buffer)
+    length = struct.unpack_from("<I", buffer, offset)[0]
+    end = offset + 4 + length
+    if end > len(buffer):
+        return None, len(buffer)
+    return buffer[offset + 4:end], end
+
+
+def v2_certificate(value: bytes):
+    """
+    Первый сертификат из блока подписи v2/v3.
+
+    Вложенность одинаковая у обеих схем: подписанты → подписант → подписанные данные →
+    дайджесты, затем сертификаты. Нам нужен первый сертификат первого подписанта —
+    именно его Android и сверяет при установке поверх.
+    """
+    signers, _ = take(value, 0)
+    if signers is None:
+        return None
+    signer, _ = take(signers, 0)
+    if signer is None:
+        return None
+    signed_data, _ = take(signer, 0)
+    if signed_data is None:
+        return None
+    _, after_digests = take(signed_data, 0)
+    certificates, _ = take(signed_data, after_digests)
+    if certificates is None:
+        return None
+    certificate, _ = take(certificates, 0)
+    return certificate
+
+
+def v2_fingerprint(path: pathlib.Path):
+    """Отпечаток сертификата подписи v2/v3: тот же вид, что и у подписи v1."""
+    block = signing_block(path.read_bytes())
+    if block is None:
+        return False, None
+    for number, value in pairs_of(block):
+        if number not in SCHEME_IDS:
+            continue
+        certificate = v2_certificate(value)
+        if certificate:
+            return True, fingerprint_of(certificate)
+    return True, None
+
+
+def fingerprint_of(certificate: bytes) -> str:
+    """Отпечаток в том же виде, что печатает openssl: заглавные байты через двоеточие."""
+    digest = hashlib.sha256(certificate).hexdigest().upper()
+    who = subject_of(certificate)
+    pairs = ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+    return pairs + ("  [" + who + "]" if who else "")
+
+
+def subject_of(certificate: bytes):
+    """Кому выдан сертификат. «CN=Android Debug» — верная примета сборки из студии."""
+    try:
+        out = subprocess.run(
+            ["openssl", "x509", "-inform", "DER", "-noout", "-subject"],
+            input=certificate, capture_output=True, check=True).stdout
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
+    line = out.decode("utf-8", "replace").strip()
+    return line.split("=", 1)[1].strip() if "=" in line else None
 
 
 def v1_fingerprint(path: pathlib.Path):
@@ -79,19 +173,21 @@ def main(folder: str) -> int:
     seen = {}
     for path in files:
         data = path.read_bytes()
-        v1_file, fingerprint = v1_fingerprint(path)
-        v2 = has_signing_block(path)
+        v1_file, v1_print = v1_fingerprint(path)
+        v2, v2_print = v2_fingerprint(path)
         print(path.name)
         print("  размер:     %.1f МБ (%d байт)" % (len(data) / 1048576, len(data)))
         print("  sha256:     " + hashlib.sha256(data).hexdigest())
+        print("  подпись v1: " + (v1_file if v1_print else "нет"))
+        print("  подпись v2/v3: " + ("есть" if v2 else "нет"))
+        # сравниваем по той подписи, которая есть: Android проверяет сначала v3/v2
+        fingerprint = v2_print or v1_print
         if fingerprint:
-            print("  подпись v1: " + v1_file)
             print("  отпечаток:  " + fingerprint)
             seen.setdefault(fingerprint.split("  ")[0], []).append(path.name)
-        else:
-            print("  подпись v1: нет")
-        print("  подпись v2/v3: " + ("есть" if v2 else "нет"))
-        if not fingerprint and not v2:
+        elif v2:
+            print("  отпечаток:  не разобрать блок подписи")
+        if not v1_print and not v2:
             print("  ВНИМАНИЕ: сборка не подписана совсем — Android её не поставит")
         print()
 

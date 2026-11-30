@@ -157,6 +157,12 @@ public class ExtraDataSyncService {
         if (!soon.isEmpty()) {
             for (MatchHeadToHead h : headToHead.findByMatchIdIn(
                     soon.stream().map(FootballMatch::getId).toList())) {
+                // Старые записи со сводки источника: победы и ничьи не сходятся с числом
+                // встреч. Такие спрашиваем заново — теперь считается по самим матчам.
+                if (h.getTotal() != h.getHomeWins() + h.getDraws() + h.getAwayWins()) {
+                    tx.executeWithoutResult(status -> headToHead.delete(h));
+                    continue;
+                }
                 known.add(h.getMatchId());
             }
         }
@@ -195,21 +201,94 @@ public class ExtraDataSyncService {
         return done;
     }
 
+    /**
+     * Личные встречи считаем по самим матчам, а не по сводке источника.
+     *
+     * В сводке числа не сходятся: на десять встреч приходило «0 побед хозяев, 4 ничьи,
+     * 0 побед гостей» — победы там, похоже, считаются только по играм на своём поле, а
+     * общее число по всем. Показывать такое нельзя: это выглядит как поломка. По списку
+     * матчей всё считается однозначно, и сумма всегда сходится с числом встреч.
+     */
     private boolean save(FootballMatch match, FeedDtos.HeadToHeadResponse response) {
-        if (response == null || response.aggregates() == null) {
+        if (response == null) {
             return false;
         }
-        FeedDtos.Aggregates a = response.aggregates();
-        FeedDtos.SideStats home = a.homeTeam();
-        FeedDtos.SideStats away = a.awayTeam();
-        if (home == null || away == null) {
+        Tally tally = countMeetings(match, response.matches());
+        if (tally == null) {
+            tally = fromAggregates(response.aggregates());
+        }
+        if (tally == null) {
             return false;
         }
-        MatchHeadToHead row = new MatchHeadToHead(match.getId(), value(a.numberOfMatches()),
-                value(home.wins()), value(home.draws()), value(away.wins()),
-                value(a.totalGoals()), Instant.now());
+        Tally saved = tally;
+        MatchHeadToHead row = new MatchHeadToHead(match.getId(), saved.total(), saved.homeWins(),
+                saved.draws(), saved.awayWins(), saved.goals(), Instant.now());
         tx.executeWithoutResult(status -> headToHead.save(row));
         return true;
+    }
+
+    /** total = homeWins + draws + awayWins всегда: иначе показывать нечего. */
+    record Tally(int total, int homeWins, int draws, int awayWins, int goals) {
+    }
+
+    /**
+     * Победы считаются с точки зрения команд предстоящего матча, а не той, кто был
+     * хозяином в прошлой встрече: «побед Ливерпуля» понятно, «побед хозяев» в матче
+     * десятилетней давности — нет.
+     */
+    static Tally countMeetings(FootballMatch match, List<FeedDtos.Match> meetings) {
+        if (meetings == null || meetings.isEmpty()
+                || match.getHomeTeamId() == null || match.getAwayTeamId() == null) {
+            return null;
+        }
+        int total = 0;
+        int homeWins = 0;
+        int draws = 0;
+        int awayWins = 0;
+        int goals = 0;
+        for (FeedDtos.Match m : meetings) {
+            if (m.score() == null || m.score().fullTime() == null
+                    || m.homeTeam() == null || m.awayTeam() == null) {
+                continue;
+            }
+            Integer scoredHome = m.score().fullTime().home();
+            Integer scoredAway = m.score().fullTime().away();
+            if (scoredHome == null || scoredAway == null) {
+                continue;
+            }
+            total++;
+            goals += scoredHome + scoredAway;
+            Long winner = scoredHome > scoredAway ? m.homeTeam().id()
+                    : scoredAway > scoredHome ? m.awayTeam().id() : null;
+            if (winner == null) {
+                draws++;
+            } else if (winner.equals(match.getHomeTeamId())) {
+                homeWins++;
+            } else if (winner.equals(match.getAwayTeamId())) {
+                awayWins++;
+            } else {
+                // команда сменила номер у источника: в такую арифметику лучше не лезть
+                return null;
+            }
+        }
+        return total == 0 ? null : new Tally(total, homeWins, draws, awayWins, goals);
+    }
+
+    /** Запасной путь: сводка источника, и только если её числа сходятся между собой. */
+    private static Tally fromAggregates(FeedDtos.Aggregates a) {
+        if (a == null || a.homeTeam() == null || a.awayTeam() == null) {
+            return null;
+        }
+        int total = value(a.numberOfMatches());
+        int homeWins = value(a.homeTeam().wins());
+        int draws = value(a.homeTeam().draws());
+        int awayWins = value(a.awayTeam().wins());
+        if (total != homeWins + draws + awayWins) {
+            log.debug("Сводка личных встреч не сходится: {} = {} + {} + {}",
+                    total, homeWins, draws, awayWins);
+            return null;
+        }
+        return new Tally(total, homeWins, draws, awayWins, value(a.totalGoals()));
     }
 
     private static int value(Integer number) {

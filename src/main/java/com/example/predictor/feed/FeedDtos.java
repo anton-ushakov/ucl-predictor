@@ -66,8 +66,12 @@ public final class FeedDtos {
 
     // ------------------------------------------------------------- личные встречи
 
+    /**
+     * matches — сами прошлые встречи этих команд. Считать по ним надёжнее, чем брать
+     * сводку: в сводке победы и ничьи у источника не сходятся с числом матчей.
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record HeadToHeadResponse(Aggregates aggregates) {
+    public record HeadToHeadResponse(Aggregates aggregates, List<Match> matches) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

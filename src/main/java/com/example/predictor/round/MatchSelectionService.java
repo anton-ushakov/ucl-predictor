@@ -324,13 +324,13 @@ public class MatchSelectionService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Это тот же самый тур");
         }
-        com.example.predictor.domain.GroupRound source = rounds
-                .findByGroupIdAndRoundKey(groupId, roundKey)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Тур не найден"));
-        com.example.predictor.domain.GroupRound target = rounds
-                .findByGroupIdAndRoundKey(groupId, targetKey)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                        "Тур, куда переносим, не найден"));
+        // Записи о туре может и не быть: тур живёт, пока в нём есть матчи, а отдельная
+        // строка заводится только при названии или автосоставе. Поэтому и источник, и
+        // цель ищем по матчам, а запись — лишь если она есть.
+        com.example.predictor.domain.GroupRound source =
+                rounds.findByGroupIdAndRoundKey(groupId, roundKey).orElse(null);
+        com.example.predictor.domain.GroupRound target =
+                rounds.findByGroupIdAndRoundKey(groupId, targetKey).orElse(null);
         if (finishedRounds.existsByGroupIdAndRoundWeek(groupId, roundKey)
                 || finishedRounds.existsByGroupIdAndRoundWeek(groupId, targetKey)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -340,6 +340,10 @@ public class MatchSelectionService {
         if (moving.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "В этом туре нет матчей");
+        }
+        if (target == null && selection.findByGroupIdAndRoundWeek(groupId, targetKey).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "Тур, куда переносим, не найден");
         }
         for (RoundMatch row : moving) {
             row.moveTo(targetKey);
@@ -353,9 +357,11 @@ public class MatchSelectionService {
                 jokers.delete(joker);
             }
         }
-        rounds.delete(source);
-        String title = target.getTitle();
-        return new SelectionDtos.RoundInfo(targetKey, title, target.isFriendly(),
+        if (source != null) {
+            rounds.delete(source);
+        }
+        String title = target == null ? null : target.getTitle();
+        return new SelectionDtos.RoundInfo(targetKey, title, target != null && target.isFriendly(),
                 "Перенесено матчей: " + moving.size()
                         + ", прогнозы остались при них. Пустой тур удалён");
     }
@@ -371,9 +377,8 @@ public class MatchSelectionService {
     public SelectionDtos.RoundInfo deleteRound(AppUser user, Long groupId, LocalDate roundKey) {
         Membership ms = access.require(user, groupId);
         requireSelector(ms);
-        com.example.predictor.domain.GroupRound round = rounds
-                .findByGroupIdAndRoundKey(groupId, roundKey)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Тур не найден"));
+        com.example.predictor.domain.GroupRound round =
+                rounds.findByGroupIdAndRoundKey(groupId, roundKey).orElse(null);
         if (!selection.findByGroupIdAndRoundWeek(groupId, roundKey).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "В туре есть матчи: сначала уберите их, и тур можно будет удалить");
@@ -382,8 +387,12 @@ public class MatchSelectionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Итоги этого тура уже подведены: удалять его нельзя");
         }
-        rounds.delete(round);
-        return new SelectionDtos.RoundInfo(roundKey, null, round.isFriendly(), "Тур удалён");
+        if (round != null) {
+            rounds.delete(round);
+        }
+        // без матчей и без записи тура попросту нет: считаем, что удалять уже нечего
+        return new SelectionDtos.RoundInfo(roundKey, null,
+                round != null && round.isFriendly(), "Тур удалён");
     }
 
     /**

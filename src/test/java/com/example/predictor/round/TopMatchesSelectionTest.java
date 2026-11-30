@@ -107,13 +107,37 @@ class TopMatchesSelectionTest {
     }
 
     @Test
-    void fillingTakesOneFromEachLeagueByStrength() {
-        // добор идёт по силе пары, а не по кругу: 16 из Англии раньше 19 из Италии
+    void fillingAddsOneFromEveryLeague() {
+        // добор идёт проходом: по одному матчу из каждого чемпионата, где тур есть
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
                 league("PL", 3, 8, 13, 16),
                 league("SA", 5, 10, 15, 19)));
+        assertEquals(8, chosen.size());
         assertTrue(sums(chosen).contains(16));
         assertTrue(sums(chosen).contains(19));
+    }
+
+    @Test
+    void passIsNotCutShortOnTheEighthMatch() {
+        // Семь матчей: трое из Англии, трое из Италии и единственный из Испании. Проход
+        // добирает по матчу из Англии и Италии разом — иначе у одной страны оказалось бы
+        // четыре матча, у другой три, без всякой причины, кроме порядка перебора.
+        List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
+                league("PL", 3, 8, 13, 16),
+                league("SA", 5, 10, 15, 19),
+                league("PD", 4)));
+        assertEquals(9, chosen.size());
+        assertTrue(sums(chosen).contains(16));
+        assertTrue(sums(chosen).contains(19));
+    }
+
+    @Test
+    void secondPassRunsWhenOnePassIsNotEnough() {
+        // один чемпионат: 3 → 4 → 5 → … пока не наберётся восемь
+        List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
+                league("PL", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)));
+        assertEquals(8, chosen.size());
+        assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), sums(chosen));
     }
 
     @Test

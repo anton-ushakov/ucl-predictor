@@ -43,6 +43,11 @@ public class RoundMatch {
         this.createdAt = createdAt;
     }
 
+    /** Перенести матч в другой тур: прогнозы привязаны к матчу и остаются на месте. */
+    public void moveTo(LocalDate roundWeek) {
+        this.roundWeek = roundWeek;
+    }
+
     public Long getId() { return id; }
     public Long getGroupId() { return groupId; }
     public LocalDate getRoundWeek() { return roundWeek; }

@@ -79,6 +79,11 @@ public final class SelectionDtos {
     public record FriendlyRequest(@NotNull Boolean friendly) {
     }
 
+    /** Куда переносим матчи тура. */
+    public record MoveRoundRequest(
+            @jakarta.validation.constraints.NotNull java.time.LocalDate targetRoundKey) {
+    }
+
     public record RenameRoundRequest(@Size(max = 60) String title) {
     }
 

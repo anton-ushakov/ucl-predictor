@@ -46,6 +46,7 @@ public class MatchSelectionService {
     private final RoundMatchRepository selection;
     private final com.example.predictor.repository.GroupRoundRepository rounds;
     private final com.example.predictor.repository.RoundResultRepository finishedRounds;
+    private final com.example.predictor.repository.RoundJokerRepository jokers;
     private final PredictionRepository predictions;
     private final AppTime time;
     private final TeamNamesService teamNames;
@@ -61,7 +62,9 @@ public class MatchSelectionService {
                                  AutoSelectionService autoSelection,
                                  com.example.predictor.names.TeamCatalogService catalog,
                                 com.example.predictor.repository.GroupRoundRepository rounds,
-                                com.example.predictor.repository.RoundResultRepository finishedRounds) {
+                                com.example.predictor.repository.RoundResultRepository finishedRounds,
+                                com.example.predictor.repository.RoundJokerRepository jokers) {
+        this.jokers = jokers;
         this.catalog = catalog;
         this.autos = autos;
         this.autoSelection = autoSelection;
@@ -302,6 +305,59 @@ public class MatchSelectionService {
         round.rename(clean);
         return new SelectionDtos.RoundInfo(roundKey, clean,
                 round.isFriendly(), clean == null ? "Название убрано" : "Название сохранено");
+    }
+
+    /**
+     * Перенести все матчи тура в другой тур вместе с прогнозами.
+     *
+     * Нужно, когда один и тот же набор матчей разъехался на две карточки: убрать матч, на
+     * который уже сделан прогноз, нельзя — и слить туры было нечем. Прогноз привязан к
+     * матчу, а не к туру, поэтому при переносе он остаётся на месте: человеку ничего
+     * заново вводить не придётся.
+     */
+    @Transactional
+    public SelectionDtos.RoundInfo moveRound(AppUser user, Long groupId, LocalDate roundKey,
+                                             LocalDate targetKey) {
+        Membership ms = access.require(user, groupId);
+        requireSelector(ms);
+        if (roundKey.equals(targetKey)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Это тот же самый тур");
+        }
+        com.example.predictor.domain.GroupRound source = rounds
+                .findByGroupIdAndRoundKey(groupId, roundKey)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Тур не найден"));
+        com.example.predictor.domain.GroupRound target = rounds
+                .findByGroupIdAndRoundKey(groupId, targetKey)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Тур, куда переносим, не найден"));
+        if (finishedRounds.existsByGroupIdAndRoundWeek(groupId, roundKey)
+                || finishedRounds.existsByGroupIdAndRoundWeek(groupId, targetKey)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Итоги одного из туров уже подведены: переносить матчи поздно");
+        }
+        List<RoundMatch> moving = selection.findByGroupIdAndRoundWeek(groupId, roundKey);
+        if (moving.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "В этом туре нет матчей");
+        }
+        for (RoundMatch row : moving) {
+            row.moveTo(targetKey);
+        }
+        // Джокер отмечается на тур: матч уехал в другой — отметка в прежнем туре
+        // повисла бы ни на чём, поэтому её убираем, а люди отметят заново.
+        List<Long> movedIds = moving.stream().map(RoundMatch::getMatchId).toList();
+        for (com.example.predictor.domain.RoundJoker joker
+                : jokers.findByGroupIdAndRoundWeek(groupId, roundKey)) {
+            if (movedIds.contains(joker.getMatchId())) {
+                jokers.delete(joker);
+            }
+        }
+        rounds.delete(source);
+        String title = target.getTitle();
+        return new SelectionDtos.RoundInfo(targetKey, title, target.isFriendly(),
+                "Перенесено матчей: " + moving.size()
+                        + ", прогнозы остались при них. Пустой тур удалён");
     }
 
     /**

@@ -102,6 +102,17 @@ public class SelectionController {
         return service.renameRound(user, groupId, roundKey, request.title());
     }
 
+    /** Перенести все матчи тура в другой тур вместе с прогнозами. */
+    @PutMapping("/rounds/{roundKey}/move")
+    public SelectionDtos.RoundInfo moveRound(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("roundKey") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate roundKey,
+            @Valid @RequestBody SelectionDtos.MoveRoundRequest request) {
+        AppUser user = auth.authenticate(authorization);
+        return service.moveRound(user, groupId, roundKey, request.targetRoundKey());
+    }
+
     /** Удалить пустой тур: лишнюю карточку, в которой нет ни одного матча. */
     @DeleteMapping("/rounds/{roundKey}")
     public SelectionDtos.RoundInfo deleteRound(

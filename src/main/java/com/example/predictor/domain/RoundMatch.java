@@ -20,7 +20,11 @@ public class RoundMatch {
     @Column(name = "group_id", nullable = false, updatable = false)
     private Long groupId;
 
-    @Column(name = "round_week", nullable = false, updatable = false)
+    /**
+     * Тур, в котором лежит матч. Единственное изменяемое поле: матч переносят из тура в
+     * тур вместе с прогнозами. Остальное неизменяемо — запись создаётся раз и навсегда.
+     */
+    @Column(name = "round_week", nullable = false)
     private LocalDate roundWeek;
 
     @Column(name = "match_id", nullable = false, updatable = false)

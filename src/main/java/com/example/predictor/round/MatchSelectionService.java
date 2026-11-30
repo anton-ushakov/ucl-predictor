@@ -385,6 +385,7 @@ public class MatchSelectionService {
         for (RoundMatch row : moving) {
             row.moveTo(targetKey);
         }
+        selection.saveAll(moving);
         // Джокер отмечается на тур: матч уехал в другой — отметка в прежнем туре
         // повисла бы ни на чём, поэтому её убираем, а люди отметят заново.
         List<Long> movedIds = moving.stream().map(RoundMatch::getMatchId).toList();

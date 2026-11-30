@@ -118,20 +118,50 @@ def fingerprint_of(certificate: bytes) -> str:
     """Отпечаток в том же виде, что печатает openssl: заглавные байты через двоеточие."""
     digest = hashlib.sha256(certificate).hexdigest().upper()
     who = subject_of(certificate)
+    until = validity_of(certificate)
     pairs = ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
-    return pairs + ("  [" + who + "]" if who else "")
+    tail = ""
+    if who:
+        tail += "  [" + who + "]"
+    if until:
+        tail += "  годен до " + until
+    return pairs + tail
 
 
 def subject_of(certificate: bytes):
     """Кому выдан сертификат. «CN=Android Debug» — верная примета сборки из студии."""
+    out = openssl(certificate, "-subject")
+    if not out:
+        return None
+    line = out.strip()
+    return line.split("=", 1)[1].strip() if "=" in line else None
+
+
+def validity_of(certificate: bytes):
+    """
+    До какого числа действует сертификат.
+
+    Отладочный ключ Android Studio раньше выдавался на год. Истёк — студия молча
+    создаёт новый, и сборки начинают подписываться другим ключом: поверх прежней
+    установки они уже не встанут. Поэтому дату видеть полезно.
+    """
+    out = openssl(certificate, "-dates")
+    if not out:
+        return None
+    for line in out.splitlines():
+        if line.startswith("notAfter="):
+            return line.split("=", 1)[1].strip()
+    return None
+
+
+def openssl(certificate: bytes, *flags):
     try:
-        out = subprocess.run(
-            ["openssl", "x509", "-inform", "DER", "-noout", "-subject"],
-            input=certificate, capture_output=True, check=True).stdout
+        return subprocess.run(
+            ["openssl", "x509", "-inform", "DER", "-noout", *flags],
+            input=certificate, capture_output=True, check=True
+        ).stdout.decode("utf-8", "replace")
     except (FileNotFoundError, subprocess.CalledProcessError):
         return None
-    line = out.decode("utf-8", "replace").strip()
-    return line.split("=", 1)[1].strip() if "=" in line else None
 
 
 def v1_fingerprint(path: pathlib.Path):

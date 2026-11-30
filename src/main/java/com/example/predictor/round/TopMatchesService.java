@@ -192,8 +192,8 @@ public class TopMatchesService {
         int minMatches = group.getTopMatchesMin();
         int added = 0;
         for (Bundle bundle : bundles) {
-            GroupRound round = autoRounds.findOrCreate(group.getId(), bundle.sourceKey(), TITLE,
-                    bundle.anchor(), ownerId, now);
+            GroupRound round = autoRounds.findOrCreateNear(group.getId(), bundle.sourceKey(),
+                    "TOP:", TITLE, bundle.anchor(), MERGE_DAYS, ownerId, now);
             // Матчей в природе меньше, чем просили: сказать об этом нужно, иначе тур из
             // пяти матчей выглядит поломкой подборки, а поднимать минимум бесполезно —
             // больше в этом туре просто не играют.

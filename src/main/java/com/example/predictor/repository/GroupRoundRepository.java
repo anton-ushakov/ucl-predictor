@@ -20,4 +20,8 @@ public interface GroupRoundRepository extends JpaRepository<GroupRound, Long> {
 
     /** Тур, собранный автоматически: «CL:5» — пятый тур Лиги чемпионов, «TOP:14» — топ-матчи. */
     Optional<GroupRound> findByGroupIdAndSourceKey(Long groupId, String sourceKey);
+
+    /** Туры группы, созданные автосоставом с такой пометкой: «TOP:» — подборка топ-матчей. */
+    List<GroupRound> findByGroupIdAndSourceKeyStartingWithOrderByRoundKeyAsc(Long groupId,
+                                                                            String prefix);
 }

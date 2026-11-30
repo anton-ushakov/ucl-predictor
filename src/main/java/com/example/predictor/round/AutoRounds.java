@@ -7,6 +7,7 @@ import com.example.predictor.repository.GroupRoundRepository;
 import com.example.predictor.repository.RoundMatchRepository;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.time.ZoneId;
 import org.springframework.stereotype.Service;
 
@@ -58,6 +59,45 @@ public class AutoRounds {
         }
         LocalDate key = freeKey(groupId, anchor);
         return rounds.save(new GroupRound(groupId, key, title, false, now, createdBy, sourceKey));
+    }
+
+    /**
+     * Тур подборки за эти же дни, даже если пометка у него другая.
+     *
+     * Пометка тура подборки складывается из первого чемпионата в нём, а состав туров
+     * чемпионатов за неделю меняется: во вторник к английскому туру добавился итальянский,
+     * начавшийся раньше, — и пометка стала другой. По ней тур не нашёлся, и на те же дни
+     * завелась вторая карточка. Поэтому ищем ещё и по дню: тур подборки за эти дни может
+     * быть только один.
+     *
+     * @param days насколько дней может разойтись день тура с желаемым
+     */
+    public GroupRound findOrCreateNear(Long groupId, String sourceKey, String prefix, String title,
+                                       LocalDate anchor, int days, Long createdBy, Instant now) {
+        GroupRound existing = rounds.findByGroupIdAndSourceKey(groupId, sourceKey).orElse(null);
+        if (existing != null) {
+            return existing;
+        }
+        // Если таких туров вдруг оказалось два (их и развело прежней пометкой), берём
+        // тот, где матчей больше: в него и дособираем, а пустой остаётся удалить.
+        GroupRound best = null;
+        int bestMatches = -1;
+        for (GroupRound round
+                : rounds.findByGroupIdAndSourceKeyStartingWithOrderByRoundKeyAsc(groupId, prefix)) {
+            long apart = Math.abs(ChronoUnit.DAYS.between(round.getRoundKey(), anchor));
+            if (apart > days) {
+                continue;
+            }
+            int count = selection.findByGroupIdAndRoundWeek(groupId, round.getRoundKey()).size();
+            if (count > bestMatches) {
+                best = round;
+                bestMatches = count;
+            }
+        }
+        if (best != null) {
+            return best;
+        }
+        return findOrCreate(groupId, sourceKey, title, anchor, createdBy, now);
     }
 
     /**

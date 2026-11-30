@@ -305,6 +305,32 @@ public class MatchSelectionService {
     }
 
     /**
+     * Удалить пустой тур.
+     *
+     * Нужен, когда тур завёлся лишним: автосостав однажды создал вторую карточку на те же
+     * дни, и убрать её было нечем. Удаляется только пустой: пока в туре есть матчи, их
+     * убирают по одному — так не потерять прогноз случайным нажатием.
+     */
+    @Transactional
+    public SelectionDtos.RoundInfo deleteRound(AppUser user, Long groupId, LocalDate roundKey) {
+        Membership ms = access.require(user, groupId);
+        requireSelector(ms);
+        com.example.predictor.domain.GroupRound round = rounds
+                .findByGroupIdAndRoundKey(groupId, roundKey)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Тур не найден"));
+        if (!selection.findByGroupIdAndRoundWeek(groupId, roundKey).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "В туре есть матчи: сначала уберите их, и тур можно будет удалить");
+        }
+        if (finishedRounds.existsByGroupIdAndRoundWeek(groupId, roundKey)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Итоги этого тура уже подведены: удалять его нельзя");
+        }
+        rounds.delete(round);
+        return new SelectionDtos.RoundInfo(roundKey, null, round.isFriendly(), "Тур удалён");
+    }
+
+    /**
      * Переключить тур между игрой на шаурму и товарищеским. Пока итоги не подведены:
      * после них долги уже записаны, и менять правила задним числом нечестно.
      */

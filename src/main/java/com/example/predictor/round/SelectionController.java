@@ -102,6 +102,16 @@ public class SelectionController {
         return service.renameRound(user, groupId, roundKey, request.title());
     }
 
+    /** Удалить пустой тур: лишнюю карточку, в которой нет ни одного матча. */
+    @DeleteMapping("/rounds/{roundKey}")
+    public SelectionDtos.RoundInfo deleteRound(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("roundKey") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate roundKey) {
+        AppUser user = auth.authenticate(authorization);
+        return service.deleteRound(user, groupId, roundKey);
+    }
+
     /** Добавить отмеченные матчи в тур. Неделя тура берётся у самих матчей. */
     @PostMapping("/round-matches")
     @ResponseStatus(HttpStatus.CREATED)

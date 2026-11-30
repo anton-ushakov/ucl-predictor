@@ -46,7 +46,10 @@ public class GroupController {
             Boolean jokerEnabled,
             MatchSelection matchSelection,
             /** Подборка «Топ-матчи»: null у старых версий приложения — значит, не меняем. */
-            Boolean topMatches) {
+            Boolean topMatches,
+
+            /** Сколько матчей должно быть в туре подборки «Топ-матчи». */
+            @Min(1) @Max(30) Integer topMatchesMin) {
     }
 
     public record AlwaysExhibitionRequest(@NotNull Boolean always) {
@@ -132,7 +135,10 @@ public class GroupController {
                 // старое приложение этого поля не знает: оставляем как было
                 request.topMatches() == null
                         ? groups.detail(user, groupId).settings().topMatches()
-                        : request.topMatches());
+                        : request.topMatches(),
+                request.topMatchesMin() == null
+                        ? groups.detail(user, groupId).settings().topMatchesMin()
+                        : request.topMatchesMin());
     }
 
     /** Отметить участника помощником: он сможет собирать состав тура. Только владелец. */

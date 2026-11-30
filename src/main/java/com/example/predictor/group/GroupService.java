@@ -56,7 +56,9 @@ public class GroupService {
                               String scoringDescription, boolean useRussianNames,
                               boolean jokerEnabled, MatchSelection matchSelection,
                               /** Подборка «Топ-матчи» из пяти больших чемпионатов. */
-                              boolean topMatches) {
+                              boolean topMatches,
+                              /** Сколько матчей должно быть в туре подборки. */
+                              int topMatchesMin) {
     }
 
     /**
@@ -196,7 +198,8 @@ public class GroupService {
                 g.scoreBasis().extraTime(), g.scoreBasis().penalties(), g.getSubmissionMode(),
                 g.scoring().exactScorePoints(), g.scoring().goalDiffPoints(),
                 g.scoring().outcomePoints(), g.scoring().describe(), g.isUseRussianNames(),
-                g.isJokerEnabled(), g.getMatchSelection(), g.isTopMatches());
+                g.isJokerEnabled(), g.getMatchSelection(), g.isTopMatches(),
+                g.getTopMatchesMin());
         List<OptionDto> tiebreakerOptions = Arrays.stream(Tiebreaker.values())
                 .map(t -> new OptionDto(t.name(), t.getDescription())).toList();
         List<OptionDto> revealOptions = Arrays.stream(RevealMode.values())
@@ -218,13 +221,17 @@ public class GroupService {
                                       ScoreBasis scoreBasis, SubmissionMode submissionMode,
                                       Scoring scoring, boolean useRussianNames,
                                       boolean jokerEnabled, MatchSelection matchSelection,
-                                      boolean topMatches) {
+                                      boolean topMatches, int topMatchesMin) {
         Membership ms = access.requireOwner(current, groupId);
         FriendGroup group = ms.group();
 
         if (lockMinutesBefore < 0 || lockMinutesBefore > 1440) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Закрытие приёма: от 0 до 1440 минут до начала матча");
+        }
+        if (topMatchesMin < 1 || topMatchesMin > 30) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Матчей в туре подборки: от 1 до 30");
         }
         List<Tiebreaker> tiebreakers = new ArrayList<>();
         for (String name : tiebreakerNames) {
@@ -241,12 +248,13 @@ public class GroupService {
         }
 
         group.changeSettings(lockMinutesBefore, tiebreakers, revealMode, scoreBasis, submissionMode,
-                scoring, useRussianNames, jokerEnabled, matchSelection, topMatches);
+                scoring, useRussianNames, jokerEnabled, matchSelection, topMatches, topMatchesMin);
         groups.save(group);
         return new SettingsDto(lockMinutesBefore, tiebreakers.stream().map(Enum::name).toList(), revealMode,
                 scoreBasis.extraTime(), scoreBasis.penalties(), submissionMode,
                 scoring.exactScorePoints(), scoring.goalDiffPoints(), scoring.outcomePoints(),
-                scoring.describe(), useRussianNames, jokerEnabled, matchSelection, topMatches);
+                scoring.describe(), useRussianNames, jokerEnabled, matchSelection, topMatches,
+                topMatchesMin);
     }
 
     /**

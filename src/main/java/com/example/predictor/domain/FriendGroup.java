@@ -84,11 +84,21 @@ public class FriendGroup {
     @Column(name = "top_matches", nullable = false)
     private boolean topMatches = false;
 
+    /**
+     * Сколько матчей должно быть в туре подборки. Если из трёх лучших пар каждого
+     * чемпионата столько не набралось, добираются следующие по силе. Когда матчей в
+     * природе меньше — тур собирается из того, что есть, и об этом говорится вслух.
+     */
+    @Column(name = "top_matches_min", nullable = false)
+    private int topMatchesMin = 8;
+
     public void changeSettings(int lockMinutesBefore, List<Tiebreaker> tiebreakerList, RevealMode revealMode,
                                ScoreBasis scoreBasis, SubmissionMode submissionMode, Scoring scoring,
                                boolean useRussianNames, boolean jokerEnabled,
-                               MatchSelection matchSelection, boolean topMatches) {
+                               MatchSelection matchSelection, boolean topMatches,
+                               int topMatchesMin) {
         this.topMatches = topMatches;
+        this.topMatchesMin = topMatchesMin;
         this.matchSelection = matchSelection;
         this.useRussianNames = useRussianNames;
         this.jokerEnabled = jokerEnabled;
@@ -137,6 +147,8 @@ public class FriendGroup {
     public RevealMode getRevealMode() { return revealMode; }
     public boolean isUseRussianNames() { return useRussianNames; }
     public boolean isJokerEnabled() { return jokerEnabled; }
+    public int getTopMatchesMin() { return topMatchesMin; }
+
     public boolean isTopMatches() { return topMatches; }
     public MatchSelection getMatchSelection() { return matchSelection; }
 }

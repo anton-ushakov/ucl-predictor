@@ -43,9 +43,11 @@ import org.springframework.transaction.annotation.Transactional;
  * в тур, где лидеры играют со слабыми соперниками, не проходил никто, и подборки не
  * было вовсе. Три лучшие пары есть всегда, какой бы ни выдался тур.
  *
- * Если в туре подборки набралось меньше восьми матчей — такое бывает, когда играют
- * один-два чемпионата, — берём ещё по одному матчу из каждого, и так пока не станет
- * восемь или больше: на трёх матчах прогноз не чувствуется туром.
+ * Если в туре подборки набралось меньше, чем просит группа (по умолчанию восемь, но
+ * число настраивается), — такое бывает, когда играют один-два чемпионата, — берём ещё по
+ * одному матчу из каждого, и так пока не наберётся. Когда матчей в туре меньше в принципе,
+ * тур собирается из того, что есть, и группе об этом говорится: поднимать минимум
+ * бесполезно, больше в этом туре чемпионаты не играют.
  *
  * Ориентир — номер тура чемпионата, а не календарь: тур Англии бывает растянут с пятницы на
  * вторник, и делить его по неделям бессмысленно. Матчи разных стран с одним и тем же номером
@@ -67,8 +69,8 @@ public class TopMatchesService {
     static final int TOP_PER_LEAGUE = 3;
 
     /**
-     * Меньше этого матчей в туре быть не должно: на трёх-четырёх прогноз не чувствуется
-     * туром. Не хватило — добираем следующие по силе пары, по одной из чемпионата.
+     * Сколько матчей должно быть в туре по умолчанию: на трёх-четырёх прогноз не
+     * чувствуется туром. Каждая группа может поставить своё число в настройках.
      */
     static final int MIN_MATCHES = 8;
 
@@ -91,11 +93,14 @@ public class TopMatchesService {
     private final AutoRounds autoRounds;
     private final RulesService rulesService;
     private final AppTime time;
+    private final com.example.predictor.notify.TopMatchesAlerts alerts;
 
     public TopMatchesService(FriendGroupRepository groups, GroupMemberRepository members,
                              CompetitionRepository competitions, MatchRepository matches,
                              StandingRowRepository standings, RoundMatchRepository selection,
-                             AutoRounds autoRounds, RulesService rulesService, AppTime time) {
+                             AutoRounds autoRounds, RulesService rulesService, AppTime time,
+                             com.example.predictor.notify.TopMatchesAlerts alerts) {
+        this.alerts = alerts;
         this.groups = groups;
         this.members = members;
         this.competitions = competitions;
@@ -131,8 +136,8 @@ public class TopMatchesService {
             return 0;
         }
         for (Bundle bundle : bundles) {
-            log.info("Топ-матчи: тур {} — матчей {}, с {}", bundle.sourceKey(),
-                    bundle.picks().size(), bundle.anchor());
+            log.info("Топ-матчи: тур {} — матчей доступно {}, с {}", bundle.sourceKey(),
+                    bundle.available(), bundle.anchor());
         }
         int added = 0;
         for (FriendGroup group : wanting) {
@@ -184,11 +189,18 @@ public class TopMatchesService {
             return 0;
         }
         Instant now = Instant.now();
+        int minMatches = group.getTopMatchesMin();
         int added = 0;
         for (Bundle bundle : bundles) {
             GroupRound round = autoRounds.findOrCreate(group.getId(), bundle.sourceKey(), TITLE,
                     bundle.anchor(), ownerId, now);
-            for (Pick pick : bundle.picks()) {
+            // Матчей в природе меньше, чем просили: сказать об этом нужно, иначе тур из
+            // пяти матчей выглядит поломкой подборки, а поднимать минимум бесполезно —
+            // больше в этом туре просто не играют.
+            if (bundle.available() < minMatches) {
+                alerts.tooFew(group, round.getRoundKey(), bundle.available(), minMatches, now);
+            }
+            for (Pick pick : bundle.picks(minMatches)) {
                 FootballMatch m = pick.match();
                 if (selection.findByGroupIdAndMatchId(group.getId(), m.getId()).isPresent()) {
                     continue;
@@ -206,8 +218,28 @@ public class TopMatchesService {
         return added;
     }
 
-    /** Тур подборки: матчи нескольких чемпионатов, которые играются в одни и те же дни. */
-    public record Bundle(String sourceKey, LocalDate anchor, List<Pick> picks) {
+    /**
+     * Тур подборки: туры нескольких чемпионатов, которые играются в одни и те же дни.
+     *
+     * Матчи хранятся по чемпионатам, а не общим списком, потому что отбор зависит от
+     * группы: минимум матчей у каждой свой, и один и тот же тур для одной группы выйдет
+     * из восьми матчей, а для другой — из десяти.
+     */
+    public record Bundle(String sourceKey, LocalDate anchor, List<LeagueRound> leagues) {
+
+        /** Матчи тура при таком минимуме. */
+        public List<Pick> picks(int minMatches) {
+            return select(leagues, minMatches);
+        }
+
+        /** Сколько матчей вообще есть: больше этого не набрать, какой минимум ни ставь. */
+        public int available() {
+            int total = 0;
+            for (LeagueRound round : leagues) {
+                total += round.picks().size();
+            }
+            return total;
+        }
     }
 
     /** Тур одного чемпионата: его номер и матчи подборки из него. */
@@ -272,10 +304,9 @@ public class TopMatchesService {
 
         List<Bundle> bundles = new ArrayList<>();
         for (List<LeagueRound> group : groups) {
-            List<Pick> picks = select(group);
             LeagueRound first = group.get(0);
             bundles.add(new Bundle("TOP:" + first.code() + "-" + first.matchday(),
-                    LocalDate.ofInstant(first.start(), zone), picks));
+                    LocalDate.ofInstant(first.start(), zone), List.copyOf(group)));
         }
         return bundles;
     }
@@ -290,7 +321,7 @@ public class TopMatchesService {
      * не станет восемь или больше. Так тур недели, где играет один-два чемпионата, не
      * превращается в три матча, а чемпионаты остаются равны между собой.
      */
-    static List<Pick> select(List<LeagueRound> group) {
+    static List<Pick> select(List<LeagueRound> group, int minMatches) {
         Map<String, List<Pick>> byLeague = new LinkedHashMap<>();
         for (LeagueRound round : group) {
             List<Pick> sorted = new ArrayList<>(round.picks());
@@ -316,7 +347,7 @@ public class TopMatchesService {
         // тур есть. Проход не прерывается на восьмом матче — иначе у одной страны было бы
         // четыре матча, у другой три, без всякой причины, кроме порядка перебора. Восемь —
         // нижняя граница, перескочить её на матч-другой не страшно.
-        while (chosen.size() < MIN_MATCHES) {
+        while (chosen.size() < minMatches) {
             boolean grew = false;
             for (Map.Entry<String, List<Pick>> e : byLeague.entrySet()) {
                 int next = taken.get(e.getKey());

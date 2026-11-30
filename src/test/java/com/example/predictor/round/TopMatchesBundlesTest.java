@@ -62,7 +62,7 @@ class TopMatchesBundlesTest {
                 pick("SA", 13, "2026-11-29T17:00:00Z")));
 
         assertEquals(1, bundles.size());
-        assertEquals(3, bundles.get(0).picks().size());
+        assertEquals(3, bundles.get(0).picks(TopMatchesService.MIN_MATCHES).size());
     }
 
     @Test
@@ -75,8 +75,8 @@ class TopMatchesBundlesTest {
                 pick("SA", 14, "2026-12-02T17:00:00Z")));
 
         assertEquals(2, bundles.size());
-        assertEquals(2, bundles.get(0).picks().size());
-        assertEquals(2, bundles.get(1).picks().size());
+        assertEquals(2, bundles.get(0).picks(TopMatchesService.MIN_MATCHES).size());
+        assertEquals(2, bundles.get(1).picks(TopMatchesService.MIN_MATCHES).size());
     }
 
     @Test
@@ -113,7 +113,7 @@ class TopMatchesBundlesTest {
                 pick("SA", 13, "2026-11-29T17:00:00Z"),
                 pick("BL1", 12, "2026-11-27T19:30:00Z")));
 
-        List<TopMatchesService.Pick> picks = bundles.get(0).picks();
+        List<TopMatchesService.Pick> picks = bundles.get(0).picks(TopMatchesService.MIN_MATCHES);
         assertTrue(picks.get(0).match().getKickoffAt()
                 .isBefore(picks.get(1).match().getKickoffAt()));
     }

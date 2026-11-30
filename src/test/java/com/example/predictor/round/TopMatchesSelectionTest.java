@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
  * Какие матчи попадают в тур подборки.
  *
  * Правило относительное: из каждого чемпионата три пары с наименьшей суммой мест. Если
- * в туре вышло меньше восьми матчей, добираем следующие по силе — иначе в неделю, когда
+ * в туре вышло меньше минимума из настроек группы, добираем следующие по силе — иначе
  * играют один-два чемпионата, прогноз получался из трёх матчей.
  */
 class TopMatchesSelectionTest {
@@ -69,7 +69,7 @@ class TopMatchesSelectionTest {
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
                 league("PL", 25, 3, 14, 7, 30),
                 league("SA", 9, 21, 5, 12, 33),
-                league("PD", 4, 18, 11, 27, 31)));
+                league("PD", 4, 18, 11, 27, 31)), TopMatchesService.MIN_MATCHES);
 
         assertEquals(9, chosen.size());
         assertEquals(List.of(3, 4, 5, 7, 9, 11, 12, 14, 18), sums(chosen));
@@ -80,7 +80,7 @@ class TopMatchesSelectionTest {
         // Порога больше нет: даже когда сильных пар нет вовсе, подборка собирается.
         // Матчей мало, до восьми не добрать, поэтому берутся все, что есть.
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
-                league("PL", 29, 31, 33, 35)));
+                league("PL", 29, 31, 33, 35)), TopMatchesService.MIN_MATCHES);
         assertEquals(List.of(29, 31, 33, 35), sums(chosen));
     }
 
@@ -90,7 +90,7 @@ class TopMatchesSelectionTest {
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
                 league("PL", 3, 8, 13, 16, 24),
                 league("SA", 5, 10, 15, 19, 26),
-                league("PD", 4, 9, 14, 18, 25)));
+                league("PD", 4, 9, 14, 18, 25)), TopMatchesService.MIN_MATCHES);
         assertEquals(9, chosen.size());
         assertEquals(List.of(3, 4, 5, 8, 9, 10, 13, 14, 15), sums(chosen));
     }
@@ -100,7 +100,7 @@ class TopMatchesSelectionTest {
         // играют два чемпионата: шести матчей мало, добираем до восьми
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
                 league("PL", 3, 8, 13, 16, 24),
-                league("SA", 5, 10, 15, 19, 26)));
+                league("SA", 5, 10, 15, 19, 26)), TopMatchesService.MIN_MATCHES);
 
         assertEquals(8, chosen.size());
         assertEquals(List.of(3, 5, 8, 10, 13, 15, 16, 19), sums(chosen));
@@ -111,7 +111,7 @@ class TopMatchesSelectionTest {
         // добор идёт проходом: по одному матчу из каждого чемпионата, где тур есть
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
                 league("PL", 3, 8, 13, 16),
-                league("SA", 5, 10, 15, 19)));
+                league("SA", 5, 10, 15, 19)), TopMatchesService.MIN_MATCHES);
         assertEquals(8, chosen.size());
         assertTrue(sums(chosen).contains(16));
         assertTrue(sums(chosen).contains(19));
@@ -125,7 +125,7 @@ class TopMatchesSelectionTest {
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
                 league("PL", 3, 8, 13, 16),
                 league("SA", 5, 10, 15, 19),
-                league("PD", 4)));
+                league("PD", 4)), TopMatchesService.MIN_MATCHES);
         assertEquals(9, chosen.size());
         assertTrue(sums(chosen).contains(16));
         assertTrue(sums(chosen).contains(19));
@@ -135,7 +135,7 @@ class TopMatchesSelectionTest {
     void secondPassRunsWhenOnePassIsNotEnough() {
         // один чемпионат: 3 → 4 → 5 → … пока не наберётся восемь
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
-                league("PL", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)));
+                league("PL", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)), TopMatchesService.MIN_MATCHES);
         assertEquals(8, chosen.size());
         assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), sums(chosen));
     }
@@ -144,7 +144,7 @@ class TopMatchesSelectionTest {
     void whenThereAreNotEnoughMatchesTakesWhatThereIs() {
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
                 league("PL", 6, 12),
-                league("SA", 9)));
+                league("SA", 9)), TopMatchesService.MIN_MATCHES);
         assertEquals(3, chosen.size());
     }
 
@@ -156,14 +156,35 @@ class TopMatchesSelectionTest {
                 league("SA", 5, 10, 15, 22),
                 league("PD", 4, 9, 14, 21),
                 league("BL1", 6, 11, 16, 23),
-                league("FL1", 7, 12, 17, 24)));
+                league("FL1", 7, 12, 17, 24)), TopMatchesService.MIN_MATCHES);
         assertEquals(15, chosen.size());
+    }
+
+    @Test
+    void theMinimumComesFromTheGroup() {
+        // та же неделя, разные группы: у одной минимум десять, у другой четыре
+        List<TopMatchesService.LeagueRound> week = List.of(
+                league("PL", 3, 8, 13, 16, 24),
+                league("SA", 5, 10, 15, 19, 26));
+
+        assertEquals(10, TopMatchesService.select(week, 10).size());
+        assertEquals(6, TopMatchesService.select(week, 4).size());
+    }
+
+    @Test
+    void availableSaysHowManyThereAreAtAll() {
+        // по этому числу и говорится, что больше в туре не сыграют
+        TopMatchesService.Bundle bundle = new TopMatchesService.Bundle("TOP:PL-14",
+                java.time.LocalDate.of(2026, 11, 28),
+                List.of(league("PL", 3, 8), league("SA", 5, 10, 15)));
+        assertEquals(5, bundle.available());
+        assertEquals(5, bundle.picks(8).size());
     }
 
     @Test
     void picksInsideTheRoundGoByTime() {
         List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
-                league("PL", 25, 3, 14)));
+                league("PL", 25, 3, 14)), TopMatchesService.MIN_MATCHES);
         for (int i = 1; i < chosen.size(); i++) {
             assertTrue(!chosen.get(i).match().getKickoffAt()
                     .isBefore(chosen.get(i - 1).match().getKickoffAt()));

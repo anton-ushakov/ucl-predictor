@@ -75,12 +75,8 @@ public final class RoundDtos {
     }
 
     /** Личные встречи: сколько матчей и как они разошлись. */
-    /**
-     * Личные встречи: последние матчи этих команд, какие знает источник (просим десять).
-     * totalGoals — голов в них всего: по нему видно, насколько результативны эти пары.
-     */
-    public record HeadToHeadView(int total, int homeWins, int draws, int awayWins,
-                                 int totalGoals) {
+    /** Личные встречи: последние матчи этих команд, какие знает источник (просим десять). */
+    public record HeadToHeadView(int total, int homeWins, int draws, int awayWins) {
     }
 
     /**

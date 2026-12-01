@@ -840,7 +840,7 @@ public class RoundService {
             return null;
         }
         return new RoundDtos.HeadToHeadView(row.getTotal(), row.getHomeWins(), row.getDraws(),
-                row.getAwayWins());
+                row.getAwayWins(), row.getTotalGoals());
     }
 
     /**

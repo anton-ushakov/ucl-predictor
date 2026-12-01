@@ -10,6 +10,7 @@
 #   ./sql.sh --forma                  — почему в таблицах турниров не у всех видна форма
 #   ./sql.sh --tur                    — состав ближайших туров: матчи, туры чемпионатов
 #   ./sql.sh --prognozy               — кто что загадал в ближайших турах
+#   ./sql.sh --vstrechi               — личные встречи: сколько их прислал источник
 #
 # Зачем скрипт: порт базы наружу не открыт — её видит только приложение, —
 # поэтому pgAdmin с ноутбука подключается не к ней, а к своей, местной. Старые
@@ -121,6 +122,20 @@ LEFT JOIN round_matches rm ON rm.match_id = p.match_id AND rm.group_id = p.group
 WHERE m.kickoff_at >= now() - interval $$7 days$$
 ORDER BY rm.round_week NULLS FIRST, m.kickoff_at, u.username;'
 
+# Личные встречи, какие прислал источник: сколько их у каждого матча и когда спросили.
+# Мы просим десять последних; меньше — значит, больше у источника нет.
+VSTRECHI='SELECT m.home_team || $$ - $$ || m.away_team AS "матч",
+       to_char(m.kickoff_at AT TIME ZONE $$Europe/Warsaw$$, $$DD.MM HH24:MI$$) AS "начало",
+       h.total AS "встреч",
+       h.home_wins AS "побед первой", h.draws AS "ничьих", h.away_wins AS "побед второй",
+       h.total_goals AS "голов всего",
+       round(h.total_goals::numeric / nullif(h.total, 0), 1) AS "в среднем",
+       to_char(h.updated_at AT TIME ZONE $$Europe/Warsaw$$, $$DD.MM HH24:MI$$) AS "спросили"
+FROM match_head2head h
+JOIN matches m ON m.id = h.match_id
+WHERE m.kickoff_at >= now() - interval $$2 days$$
+ORDER BY m.kickoff_at;'
+
 QUERY2=""
 case "$1" in
     --itogi)   QUERY="$ITOGI" ;;
@@ -128,6 +143,7 @@ case "$1" in
     --forma)   QUERY="$FORMA" ;;
     --tur)     QUERY="$TUR" ;;
     --prognozy) QUERY="$PROGNOZY" ;;
+    --vstrechi) QUERY="$VSTRECHI" ;;
     --pravila) QUERY="$PRAVILA"; QUERY2="$SEYCHAS" ;;
     "")        QUERY="" ;;
     *)         QUERY="$1" ;;

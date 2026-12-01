@@ -17,7 +17,17 @@ public enum RoundStatus {
      */
     public static RoundStatus of(boolean finalized, boolean started, boolean allMatchesOver,
                                  boolean groupHasPredictions) {
-        if (finalized) {
+        return of(finalized, started, allMatchesOver, groupHasPredictions, false);
+    }
+
+    /**
+     * cancelled: тур аннулирован — итогов у него нет и больше не будет, но матчи сыграны,
+     * и место ему среди сыгранных. Иначе он уезжал обратно в текущие, как будто ещё идёт,
+     * и найти его, чтобы вернуть в зачёт, было негде.
+     */
+    public static RoundStatus of(boolean finalized, boolean started, boolean allMatchesOver,
+                                 boolean groupHasPredictions, boolean cancelled) {
+        if (finalized || (cancelled && allMatchesOver)) {
             return FINISHED;
         }
         if (allMatchesOver && !groupHasPredictions) {

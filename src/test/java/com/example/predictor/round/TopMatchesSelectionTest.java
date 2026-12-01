@@ -34,6 +34,13 @@ class TopMatchesSelectionTest {
 
     /** Матч с заданной суммой мест; время нужно только для порядка внутри тура. */
     private static TopMatchesService.Pick pick(String code, int placesSum, int minute) {
+        // лучшее место неизвестно: для правила «три лучших пары» важна только сумма
+        return pick(code, placesSum, placesSum / 2, minute);
+    }
+
+    /** Матч с заданной суммой мест и местом сильнейшей из двух команд. */
+    private static TopMatchesService.Pick pick(String code, int placesSum, int bestPlace,
+                                               int minute) {
         FootballMatch m = new FootballMatch(1L);
         Competition c = new Competition();
         set(c, "code", code);
@@ -41,7 +48,7 @@ class TopMatchesSelectionTest {
         set(m, "competition", c);
         set(m, "matchday", 14);
         set(m, "kickoffAt", Instant.parse(KICKOFF).plusSeconds(minute * 60L));
-        return new TopMatchesService.Pick(m, placesSum, 14);
+        return new TopMatchesService.Pick(m, placesSum, bestPlace, 14);
     }
 
     /** Тур одного чемпионата с парами заданной силы. */
@@ -179,6 +186,37 @@ class TopMatchesSelectionTest {
                 List.of(league("PL", 3, 8), league("SA", 5, 10, 15)));
         assertEquals(5, bundle.available());
         assertEquals(5, bundle.picks(8).size());
+    }
+
+    @Test
+    void equalSumsGoByTheBetterTeam() {
+        // 5-10 и 7-8: сумма одна, но в первой паре играет пятая команда — она и важнее
+        List<TopMatchesService.Pick> picks = new ArrayList<>(List.of(
+                pick("PL", 15, 7, 10),   // 7-8
+                pick("PL", 15, 5, 20),   // 5-10
+                pick("PL", 15, 6, 30))); // 6-9
+        picks.sort(TopMatchesService.BY_IMPORTANCE);
+        assertEquals(List.of(5, 6, 7), List.of(picks.get(0).bestPlace(),
+                picks.get(1).bestPlace(), picks.get(2).bestPlace()));
+    }
+
+    @Test
+    void theBetterTeamWinsAPlaceInTheRound() {
+        // в чемпионате берём три пары: при равной сумме пара с лучшей командой проходит,
+        // а 7-8 остаётся за бортом
+        List<TopMatchesService.Pick> chosen = TopMatchesService.select(List.of(
+                new TopMatchesService.LeagueRound("PL", "14", new ArrayList<>(List.of(
+                        pick("PL", 3, 1, 10),    // 1-2
+                        pick("PL", 15, 7, 20),   // 7-8
+                        pick("PL", 15, 5, 30),   // 5-10
+                        pick("PL", 15, 4, 40))), // 4-11
+                        java.time.Instant.parse(KICKOFF))), 3);
+        List<Integer> best = new ArrayList<>();
+        for (TopMatchesService.Pick p : chosen) {
+            best.add(p.bestPlace());
+        }
+        best.sort(Integer::compareTo);
+        assertEquals(List.of(1, 4, 5), best);
     }
 
     @Test

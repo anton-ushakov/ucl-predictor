@@ -247,7 +247,7 @@ public class RoundService {
             Instant lastKickoff = e.getValue().get(e.getValue().size() - 1).getKickoffAt();
             list.add(new RoundSummary(week,
                     RoundStatus.of(finalized.contains(week), started, allOver,
-                            weeksWithPredictions.contains(week)),
+                            weeksWithPredictions.contains(week), cancelled.contains(week)),
                     e.getValue().size(), predicted, open, e.getValue().get(0).getKickoffAt(),
                     // состав тура ещё можно менять: тур не из прошлого и не дальше окна
                     !week.isBefore(time.currentWeek()) && !week.isAfter(to.plusDays(6)),
@@ -525,8 +525,16 @@ public class RoundService {
         }
 
         boolean canSubmit = open > 0 && !week.isAfter(time.lastRoundKey());
-        RoundStatus status = RoundStatus.of(finalized, started, allOver, !all.isEmpty());
-        String note = status == RoundStatus.NO_PREDICTIONS
+        java.util.Optional<com.example.predictor.domain.GroupRound> roundRow =
+                groupRounds.findByGroupIdAndRoundKey(groupId, week);
+        boolean roundCancelled = roundRow
+                .map(com.example.predictor.domain.GroupRound::isCancelled).orElse(false);
+        RoundStatus status =
+                RoundStatus.of(finalized, started, allOver, !all.isEmpty(), roundCancelled);
+        String note = roundCancelled
+                ? "Тур аннулирован: баллы за него в зачёт сезона не идут, долгов по шаурме за него нет. "
+                + "Прогнозы на месте, тур можно вернуть в зачёт в любой момент."
+                : status == RoundStatus.NO_PREDICTIONS
                 ? "Тур завершён. Никто из участников не делал прогнозов, поэтому итоги не подводились."
                 : finalized
                 ? "Тур завершён, итоги сохранены в историю. Кто не сделал ни одного прогноза, в туре не участвовал."
@@ -543,16 +551,14 @@ public class RoundService {
                 views, canSubmit, open, submitWarning(rules.submissionMode()), finalized, standings, buyers, receivers,
                 notParticipated, ScoreDecisionService.countPending(infos.values()), decisionsForMe, note,
                 group.isJokerEnabled(), jokers.get(me), liveMatches,
-                groupRounds.findByGroupIdAndRoundKey(groupId, week)
-                        .map(com.example.predictor.domain.GroupRound::getTitle).orElse(null),
+                roundRow.map(com.example.predictor.domain.GroupRound::getTitle).orElse(null),
                 weekMatches.get(0).getKickoffAt(),
                 weekMatches.get(weekMatches.size() - 1).getKickoffAt(),
                 friendly, tiebreakNote,
                 // пересчёт нужен, только когда итоги уже подведены, и только владельцу
                 finalized && ms.isOwner(),
                 ms.isOwner(),
-                groupRounds.findByGroupIdAndRoundKey(groupId, week)
-                        .map(com.example.predictor.domain.GroupRound::isCancelled).orElse(false),
+                roundCancelled,
                 outOfCompetition.contains(me), canChooseCompetition, outOfNames);
     }
 

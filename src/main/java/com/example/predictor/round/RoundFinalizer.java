@@ -159,6 +159,30 @@ public class RoundFinalizer {
     }
 
     /**
+     * Подвести итоги тура заново, не сохраняя прежние.
+     *
+     * Отличие от recount: если считать нечего, прежние итоги не возвращаются, а остаются
+     * снятыми. Так и нужно тому, кто аннулировал матч или вернул тур в зачёт: прежние
+     * итоги уже неверны, и держать их незачем. Заодно это не откатывает транзакцию
+     * вызывающего — recount в таком случае помечает её rollback-only, и вместе с итогами
+     * отменилась бы сама отметка об аннулировании.
+     *
+     * @return true, если итоги подведены; false — если по туру считать пока нечего
+     */
+    public boolean recountInPlace(Long groupId, LocalDate roundKey) {
+        results.deleteByGroupIdAndRoundWeek(groupId, roundKey);
+        results.flush();
+        for (var debt : debts.findByGroupIdAndRoundWeekAndSettledAtIsNull(groupId, roundKey)) {
+            debts.delete(debt);
+        }
+        boolean done = finalizeRound(groupId, roundKey);
+        if (done) {
+            log.info("Итоги тура {} группы {} подведены заново", roundKey, groupId);
+        }
+        return done;
+    }
+
+    /**
      * Снять итоги тура: убрать его из зачёта сезона и отменить долги по шаурме.
      *
      * Прогнозы остаются: люди сдали их честно, виноват сбор тура, а не они. Возвращается

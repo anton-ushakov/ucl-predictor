@@ -438,8 +438,12 @@ public class MatchSelectionService {
         rounds.save(round);
 
         if (!cancelled) {
-            return new SelectionDtos.RoundInfo(roundKey, round.getTitle(), round.isFriendly(),
-                    "Тур снова в зачёте: итоги подведутся при ближайшем подсчёте");
+            // итоги подводим тут же: ждать получаса до ближайшего подсчёта, глядя на
+            // тур без итогов, — то же самое, что считать возврат не сработавшим
+            String back = finalizer.recountInPlace(groupId, roundKey)
+                    ? "Тур снова в зачёте, итоги подведены заново"
+                    : "Тур снова в зачёте: итоги подведутся, когда матчи будут сыграны";
+            return new SelectionDtos.RoundInfo(roundKey, round.getTitle(), round.isFriendly(), back);
         }
         int dropped = finalizer.dropResults(groupId, roundKey);
         String message = dropped > 0
@@ -473,12 +477,9 @@ public class MatchSelectionService {
         String tail = "";
         if (finishedRounds.existsByGroupIdAndRoundWeek(groupId, roundKey)) {
             // итоги уже подведены: пересчитываем их тут же, без ожидания получаса
-            if (finalizer.recount(groupId, roundKey)) {
-                tail = ". Итоги тура пересчитаны";
-            } else {
-                finalizer.dropResults(groupId, roundKey);
-                tail = ". Считать в туре больше нечего, итоги сняты";
-            }
+            tail = finalizer.recountInPlace(groupId, roundKey)
+                    ? ". Итоги тура пересчитаны"
+                    : ". Считать в туре больше нечего, итоги сняты";
         }
         com.example.predictor.domain.GroupRound round =
                 rounds.findByGroupIdAndRoundKey(groupId, roundKey).orElse(null);

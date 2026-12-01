@@ -112,9 +112,23 @@ public class TopMatchesService {
         this.time = time;
     }
 
-    /** Матч подборки: нужен и для показа, и для отбора. */
-    public record Pick(FootballMatch match, int placesSum, Integer matchday) {
+    /**
+     * Матч подборки: нужен и для показа, и для отбора.
+     *
+     * bestPlace — место той из двух команд, которая в таблице выше. Сумма мест одна и та же
+     * у 5–10 и у 7–8, но в первой паре играет команда посильнее, и смотреть такой матч
+     * интереснее, поэтому при равной сумме он идёт первым.
+     */
+    public record Pick(FootballMatch match, int placesSum, int bestPlace, Integer matchday) {
     }
+
+    /**
+     * Чем матч важнее: сначала сумма мест, при равной сумме — у кого выше лучшая команда,
+     * и уже потом время начала, чтобы порядок не зависел от того, как матчи пришли из базы.
+     */
+    static final Comparator<Pick> BY_IMPORTANCE = Comparator.comparingInt(Pick::placesSum)
+            .thenComparingInt(Pick::bestPlace)
+            .thenComparing(p -> p.match().getKickoffAt());
 
     /** Проходит по группам, у которых подборка включена. Возвращает число добавленных матчей. */
     @Transactional
@@ -345,6 +359,7 @@ public class TopMatchesService {
      *
      * Из каждого чемпионата — три пары с наименьшей суммой мест: это его главные матчи
      * тура, и считается она внутри своего чемпионата, где второй с третьим и есть вершина.
+     * Сумма у двух пар совпала (5–10 и 7–8) — впереди та, где играет команда выше.
      * Дальше смотрим, сколько матчей вышло всего: меньше восьми — берём ещё по одному
      * матчу из каждого чемпионата, у которого тур есть, и так проход за проходом, пока
      * не станет восемь или больше. Так тур недели, где играет один-два чемпионата, не
@@ -354,12 +369,10 @@ public class TopMatchesService {
         Map<String, List<Pick>> byLeague = new LinkedHashMap<>();
         for (LeagueRound round : group) {
             List<Pick> sorted = new ArrayList<>(round.picks());
-            sorted.sort(Comparator.comparingInt(Pick::placesSum)
-                    .thenComparing(p -> p.match().getKickoffAt()));
+            sorted.sort(BY_IMPORTANCE);
             byLeague.merge(round.code(), sorted, (a, b) -> {
                 a.addAll(b);
-                a.sort(Comparator.comparingInt(Pick::placesSum)
-                        .thenComparing(p -> p.match().getKickoffAt()));
+                a.sort(BY_IMPORTANCE);
                 return a;
             });
         }
@@ -462,12 +475,11 @@ public class TopMatchesService {
                 if (home == null || away == null) {
                     continue;
                 }
-                picks.add(new Pick(m, home + away, m.getMatchday()));
+                picks.add(new Pick(m, home + away, Math.min(home, away), m.getMatchday()));
             }
         }
         // сначала самые заметные пары: второй с третьим впереди второго с восьмым
-        picks.sort(Comparator.comparingInt(Pick::placesSum)
-                .thenComparing(p -> p.match().getKickoffAt()));
+        picks.sort(BY_IMPORTANCE);
         return new Candidates(picks, starts);
     }
 

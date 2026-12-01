@@ -48,7 +48,7 @@ class TopMatchesBundlesTest {
     }
 
     private static TopMatchesService.Pick pick(String code, Integer matchday, String kickoff) {
-        return new TopMatchesService.Pick(match(code, matchday, kickoff), 8, matchday);
+        return new TopMatchesService.Pick(match(code, matchday, kickoff), 8, 3, matchday);
     }
 
     private static final ZoneId ZONE = ZoneId.of("Europe/Moscow");

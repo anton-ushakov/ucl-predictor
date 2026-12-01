@@ -23,8 +23,18 @@ public final class SubmissionValidator {
      * Состояние матча тура с точки зрения конкретного участника.
      * day: календарный день матча по времени группы, нужен для режима «по игровым дням».
      */
+    /**
+     * cancelled: матч аннулирован — он остаётся в составе тура, но прогноза на него никто
+     * не ждёт. Без этого «весь тур сразу» требовал бы заполнить матч, который всё равно
+     * не считается, и тур нельзя было бы сдать вовсе.
+     */
     public record MatchState(long matchId, String title, MatchStatus status, Instant lockAt,
-                             boolean alreadyPredicted, LocalDate day) {
+                             boolean alreadyPredicted, LocalDate day, boolean cancelled) {
+
+        public MatchState(long matchId, String title, MatchStatus status, Instant lockAt,
+                          boolean alreadyPredicted, LocalDate day) {
+            this(matchId, title, status, lockAt, alreadyPredicted, day, false);
+        }
     }
 
     public record Entry(long matchId, int homeGoals, int awayGoals) {
@@ -59,7 +69,8 @@ public final class SubmissionValidator {
 
     /** На матч ещё можно сделать прогноз. */
     public static boolean isOpen(Instant now, MatchState m) {
-        return m.status() == MatchStatus.SCHEDULED && now.isBefore(m.lockAt()) && !m.alreadyPredicted();
+        return m.status() == MatchStatus.SCHEDULED && now.isBefore(m.lockAt())
+                && !m.alreadyPredicted() && !m.cancelled();
     }
 
     public static void validate(Instant now, boolean confirmed, List<MatchState> roundMatches,

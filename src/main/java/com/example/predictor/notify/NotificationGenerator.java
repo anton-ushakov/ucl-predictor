@@ -145,7 +145,7 @@ public class NotificationGenerator {
         Instant earliestLock = null;
         // матч принадлежит туру, а не неделе: в неделе туров может быть несколько
         Map<Long, LocalDate> keys = roundMatches.roundKeys(group.getId(), from, to);
-        for (FootballMatch m : roundMatches.forRangeFlat(group.getId(), from, to)) {
+        for (FootballMatch m : roundMatches.countingFlat(group.getId(), from, to)) {
             if (m.getStatus() != MatchStatus.SCHEDULED) {
                 continue;
             }
@@ -203,7 +203,7 @@ public class NotificationGenerator {
         TeamNameMap teamLabels = teamNames.mapFor(group);
         Map<LocalDate, List<Prediction>> byWeek = new HashMap<>();
         Map<Long, LocalDate> keys = roundMatches.roundKeys(group.getId(), from, to);
-        for (FootballMatch m : roundMatches.forRangeFlat(group.getId(), from, to)) {
+        for (FootballMatch m : roundMatches.countingFlat(group.getId(), from, to)) {
             if (!m.isFinished() || m.getKickoffAt().isBefore(freshSince)) {
                 continue;
             }
@@ -258,7 +258,7 @@ public class NotificationGenerator {
         Map<Long, LocalDate> keys = roundMatches.roundKeys(group.getId(), from, to);
         Map<String, List<FootballMatch>> byDay = new LinkedHashMap<>();
         Map<String, LocalDate> roundOfDay = new HashMap<>();
-        for (FootballMatch m : roundMatches.forRangeFlat(group.getId(), from, to)) {
+        for (FootballMatch m : roundMatches.countingFlat(group.getId(), from, to)) {
             LocalDate roundKey = keys.getOrDefault(m.getId(), m.getRoundWeek());
             LocalDate day = m.getKickoffAt().atZone(time.zone()).toLocalDate();
             String dayKey = roundKey + "/" + day;

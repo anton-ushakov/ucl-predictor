@@ -93,7 +93,8 @@ public class TodoService {
                     predictions.findMatchIdsOfUser(group.getId(), user.getId(), from, to));
 
             for (LocalDate week = from; !week.isAfter(to); week = week.plusWeeks(1)) {
-                List<FootballMatch> weekMatches = roundMatches.forRound(group.getId(), week);
+                // аннулированные матчи в дела не идут: прогноз на них никто не ждёт
+                List<FootballMatch> weekMatches = roundMatches.countingIn(group.getId(), week);
                 if (weekMatches.isEmpty()) {
                     if (owner) {
                         setupItem(group, week, now, items);

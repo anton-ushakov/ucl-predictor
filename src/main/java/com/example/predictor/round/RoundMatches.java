@@ -42,6 +42,17 @@ public class RoundMatches {
         return ids;
     }
 
+    /** Номера аннулированных матчей за промежуток недель: для списка туров разом. */
+    public java.util.Set<Long> cancelledInRange(Long groupId, LocalDate from, LocalDate to) {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (RoundMatch rm : selection.findByGroupIdAndRoundWeekBetween(groupId, from, to)) {
+            if (rm.isCancelled()) {
+                ids.add(rm.getMatchId());
+            }
+        }
+        return ids;
+    }
+
     /** Матчи тура, которые идут в зачёт: без аннулированных. */
     public List<FootballMatch> countingIn(Long groupId, LocalDate week) {
         java.util.Set<Long> cancelled = cancelledIn(groupId, week);
@@ -65,6 +76,23 @@ public class RoundMatches {
         List<FootballMatch> list = new ArrayList<>(matches.findAllById(ids));
         list.sort(ORDER);
         return list;
+    }
+
+    /**
+     * Матчи туров за промежуток одним списком, без аннулированных.
+     *
+     * Этим списком живут напоминания и дела: звать сделать прогноз на матч, который уже
+     * ничего не решает (а большинству участников и не виден), незачем.
+     */
+    public List<FootballMatch> countingFlat(Long groupId, LocalDate from, LocalDate to) {
+        java.util.Set<Long> cancelled = cancelledInRange(groupId, from, to);
+        List<FootballMatch> all = forRangeFlat(groupId, from, to);
+        if (cancelled.isEmpty()) {
+            return all;
+        }
+        List<FootballMatch> counting = new ArrayList<>(all);
+        counting.removeIf(m -> cancelled.contains(m.getId()));
+        return counting;
     }
 
     /** Матчи туров за промежуток недель, сгруппированные по неделе (недели по возрастанию). */

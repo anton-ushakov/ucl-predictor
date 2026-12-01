@@ -181,17 +181,24 @@ public class RoundService {
             }
         }
 
+        // Аннулированные матчи: в счёт тура они не идут никому. Остальным их и не видно,
+        // а владельцу в самом туре видно, чтобы было что вернуть в зачёт.
+        Set<Long> cancelledMatches = roundMatches.cancelledInRange(groupId, from, keysTo);
+
         List<RoundSummary> list = new ArrayList<>();
         for (Map.Entry<LocalDate, List<FootballMatch>> e : byWeek.entrySet()) {
             LocalDate week = e.getKey();
             Rules rules = rulesService.rulesFor(group, week);
+            List<FootballMatch> counting = new ArrayList<>(e.getValue());
+            counting.removeIf(m -> cancelledMatches.contains(m.getId()));
+            int cancelledHere = e.getValue().size() - counting.size();
             int predicted = 0;
             int open = 0;
             boolean started = false;
             boolean allOver = true;
             // турниры тура: в одном туре их бывает несколько, поэтому список, а не один
             List<String> competitions = new ArrayList<>();
-            for (FootballMatch m : e.getValue()) {
+            for (FootballMatch m : counting) {
                 String label = m.getCompetition() == null ? null
                         : m.getCompetition().getShortName();
                 if (label != null && !label.isBlank() && !competitions.contains(label)) {
@@ -215,7 +222,7 @@ public class RoundService {
             }
             // участник готов к туру, если у него есть прогноз на каждый неотменённый матч
             Set<Long> playable = new HashSet<>();
-            for (FootballMatch m : e.getValue()) {
+            for (FootballMatch m : counting) {
                 if (m.getStatus() != MatchStatus.CANCELLED && m.getStatus() != MatchStatus.POSTPONED) {
                     playable.add(m.getId());
                 }
@@ -244,11 +251,14 @@ public class RoundService {
                     ready++;
                 }
             }
-            Instant lastKickoff = e.getValue().get(e.getValue().size() - 1).getKickoffAt();
+            // даты тура — по матчам, которые в нём считаются; если аннулированы все,
+            // показываем по всему составу, иначе у тура не было бы ни начала, ни конца
+            List<FootballMatch> shown = counting.isEmpty() ? e.getValue() : counting;
+            Instant lastKickoff = shown.get(shown.size() - 1).getKickoffAt();
             list.add(new RoundSummary(week,
                     RoundStatus.of(finalized.contains(week), started, allOver,
                             weeksWithPredictions.contains(week), cancelled.contains(week)),
-                    e.getValue().size(), predicted, open, e.getValue().get(0).getKickoffAt(),
+                    counting.size(), predicted, open, shown.get(0).getKickoffAt(),
                     // состав тура ещё можно менять: тур не из прошлого и не дальше окна
                     !week.isBefore(time.currentWeek()) && !week.isAfter(to.plusDays(6)),
                     ready, memberList.size(), canSelect,
@@ -257,7 +267,9 @@ public class RoundService {
                     Seasons.of(seasonDay(week, e.getValue().get(0).getKickoffAt()),
                             groupSeasons),
                     outOfByRound.getOrDefault(week, 0), started2,
-                    cancelled.contains(week), ms.isOwner()));
+                    cancelled.contains(week), ms.isOwner(),
+                    // число аннулированных знает только владелец: остальным этих матчей нет
+                    ms.isOwner() ? cancelledHere : 0));
         }
 
         // Пустые туры показываются только тому, кто собирает состав: ему нужно место, куда
@@ -271,7 +283,7 @@ public class RoundService {
                             friendly.contains(week), List.of(), null,
                             Seasons.of(week, groupSeasons),
                             outOfByRound.getOrDefault(week, 0), 0,
-                            cancelled.contains(week), ms.isOwner()));
+                            cancelled.contains(week), ms.isOwner(), 0));
                 }
             }
         }
@@ -316,10 +328,15 @@ public class RoundService {
                     "В этом туре пока нет матчей: владелец группы ещё не выбрал их");
         }
 
-        // аннулированные матчи остаются на экране с пометкой, но в баллы не идут
+        // Аннулированные матчи в баллы не идут. Владельцу они остаются на экране с
+        // пометкой — ему их возвращать в зачёт; остальным матча в туре просто нет, иначе
+        // он звал бы сделать прогноз на то, что уже ничего не решает.
         Set<Long> cancelledMatches = roundMatches.cancelledIn(groupId, week);
         List<FootballMatch> countingMatches = new ArrayList<>(weekMatches);
         countingMatches.removeIf(m -> cancelledMatches.contains(m.getId()));
+        if (!ms.isOwner() && !cancelledMatches.isEmpty() && !countingMatches.isEmpty()) {
+            weekMatches = countingMatches;
+        }
 
         Rules rules = rulesService.rulesFor(group, week);
         boolean frozen = rulesService.isFrozen(groupId, week);
@@ -369,7 +386,8 @@ public class RoundService {
         boolean started = false;
         boolean allOver = true;
         for (FootballMatch m : weekMatches) {
-            if (!m.getStatus().isTerminal()) {
+            boolean cancelledMatch = cancelledMatches.contains(m.getId());
+            if (!m.getStatus().isTerminal() && !cancelledMatch) {
                 allOver = false;
             }
             List<Prediction> forMatch = byMatch.getOrDefault(m.getId(), List.of());
@@ -381,7 +399,8 @@ public class RoundService {
             }
             Instant lockAt = rules.lockAt(m.getKickoffAt());
             boolean locked = RevealPolicy.locked(now, lockAt, m.getStatus());
-            boolean isOpen = m.getStatus() == MatchStatus.SCHEDULED && !locked && mine == null;
+            boolean isOpen = m.getStatus() == MatchStatus.SCHEDULED && !locked && mine == null
+                    && !cancelledMatch;
             if (isOpen) {
                 open++;
             }
@@ -508,7 +527,7 @@ public class RoundService {
         // видно, как идут матчи, и выйти из конкурса, поняв, что тур не задался, — то же
         // самое, что отказаться платить, проиграв.
         boolean roundOpen = false;
-        for (FootballMatch m : weekMatches) {
+        for (FootballMatch m : countingMatches) {
             if (m.getKickoffAt() != null && now.isBefore(rules.lockAt(m.getKickoffAt()))) {
                 roundOpen = true;
                 break;
@@ -665,6 +684,8 @@ public class RoundService {
 
         Instant now = Instant.now();
         TeamNameMap teamLabels = teamNames.mapFor(group);
+        // аннулированные матчи остаются в составе, но прогноза на них никто не ждёт
+        Set<Long> cancelledMatches = roundMatches.cancelledIn(groupId, week);
         List<SubmissionValidator.MatchState> states = new ArrayList<>();
         Map<Long, FootballMatch> byId = new HashMap<>();
         for (FootballMatch m : weekMatches) {
@@ -672,7 +693,8 @@ public class RoundService {
             states.add(new SubmissionValidator.MatchState(m.getId(),
                     teamLabels.display(m.getHomeTeam()) + " — " + teamLabels.display(m.getAwayTeam()),
                     m.getStatus(), rules.lockAt(m.getKickoffAt()), mineIds.contains(m.getId()),
-                    m.getKickoffAt().atZone(time.zone()).toLocalDate()));
+                    m.getKickoffAt().atZone(time.zone()).toLocalDate(),
+                    cancelledMatches.contains(m.getId())));
         }
         List<SubmissionValidator.Entry> entries = new ArrayList<>();
         for (Entry e : request.predictions()) {

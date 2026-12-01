@@ -161,7 +161,13 @@ public final class RoundDtos {
                                /** Тур аннулирован: в зачёт сезона он не идёт. */
                                boolean cancelled,
                                /** Владелец может аннулировать тур прямо из списка. */
-                               boolean canCancel) {
+                               boolean canCancel,
+                               /**
+                                * Сколько матчей тура аннулировано. В matches они не входят:
+                                * счётчик тура их не считает, и остальным участникам их не
+                                * видно вовсе — число приходит только владельцу.
+                                */
+                               int cancelledMatches) {
     }
 
     public record Entry(@NotNull Long matchId,

@@ -131,6 +131,14 @@ class SubmissionValidatorTest {
         validate(matches, List.of(new Entry(2, 1, 2)));
     }
 
+    @Test
+    void cancelledMatchIsNotRequired() {
+        // матч аннулирован: он в составе тура, но «весь тур сразу» его не спрашивает
+        MatchState cancelled = new MatchState(1, "A — B", MatchStatus.SCHEDULED, FUTURE,
+                false, TUE, true);
+        validate(List.of(cancelled, open(2)), List.of(new Entry(2, 1, 2)));
+    }
+
     // ------------------------------------------------------------------ режимы сдачи
 
     @Test

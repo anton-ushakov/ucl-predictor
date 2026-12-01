@@ -69,7 +69,9 @@ public final class RoundDtos {
                             int predictedCount, int memberCount, MyPrediction mine,
                             boolean othersVisible, List<OtherPrediction> others,
                             /** Справки от источника: форма команд и личные встречи. */
-                            String homeForm, String awayForm, HeadToHeadView headToHead) {
+                            String homeForm, String awayForm, HeadToHeadView headToHead,
+                            /** Матч аннулирован: виден и прогнозы при нём, но в баллы не идёт. */
+                            boolean cancelled) {
     }
 
     /** Личные встречи: сколько матчей и как они разошлись. */
@@ -121,6 +123,10 @@ public final class RoundDtos {
                             boolean friendly, String tiebreakNote,
                             /** Владельцу тура показывается пересчёт итогов по текущему счёту. */
                             boolean canRecount,
+                            /** Владелец может аннулировать тур или отдельный матч в нём. */
+                            boolean canCancel,
+                            /** Тур аннулирован: в зачёт сезона он не идёт. */
+                            boolean cancelled,
                             /** Я играю этот тур вне конкурса: баллы в зачёт, шаурма мимо. */
                             boolean iAmOutOfCompetition,
                             /** Пока итоги не подведены, решение можно поменять. */
@@ -153,7 +159,9 @@ public final class RoundDtos {
                                 */
                                int membersStarted,
                                /** Тур аннулирован: в зачёт сезона он не идёт. */
-                               boolean cancelled) {
+                               boolean cancelled,
+                               /** Владелец может аннулировать тур прямо из списка. */
+                               boolean canCancel) {
     }
 
     public record Entry(@NotNull Long matchId,

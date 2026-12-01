@@ -31,6 +31,28 @@ public class RoundMatches {
         this.matches = matches;
     }
 
+    /** Номера аннулированных матчей тура: они видны, но в баллы не идут. */
+    public java.util.Set<Long> cancelledIn(Long groupId, LocalDate week) {
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        for (RoundMatch rm : selection.findByGroupIdAndRoundWeek(groupId, week)) {
+            if (rm.isCancelled()) {
+                ids.add(rm.getMatchId());
+            }
+        }
+        return ids;
+    }
+
+    /** Матчи тура, которые идут в зачёт: без аннулированных. */
+    public List<FootballMatch> countingIn(Long groupId, LocalDate week) {
+        java.util.Set<Long> cancelled = cancelledIn(groupId, week);
+        if (cancelled.isEmpty()) {
+            return forRound(groupId, week);
+        }
+        List<FootballMatch> all = new ArrayList<>(forRound(groupId, week));
+        all.removeIf(m -> cancelled.contains(m.getId()));
+        return all;
+    }
+
     /** Матчи тура группы в порядке начала. Пусто, если владелец ещё ничего не отобрал. */
     public List<FootballMatch> forRound(Long groupId, LocalDate week) {
         List<Long> ids = new ArrayList<>();

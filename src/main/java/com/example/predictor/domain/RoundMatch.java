@@ -47,6 +47,21 @@ public class RoundMatch {
         this.createdAt = createdAt;
     }
 
+    /**
+     * Матч аннулирован: в составе тура он остаётся и прогнозы на него тоже, а в баллах
+     * не участвует. Изменяемое поле — как и тур: обе отметки ставят уже после создания.
+     */
+    @Column(name = "cancelled", nullable = false)
+    private boolean cancelled = false;
+
+    public void setCancelled(boolean cancelled) {
+        this.cancelled = cancelled;
+    }
+
+    public boolean isCancelled() {
+        return cancelled;
+    }
+
     /** Перенести матч в другой тур: прогнозы привязаны к матчу и остаются на месте. */
     public void moveTo(LocalDate roundWeek) {
         this.roundWeek = roundWeek;

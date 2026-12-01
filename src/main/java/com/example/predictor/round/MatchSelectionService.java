@@ -450,6 +450,45 @@ public class MatchSelectionService {
     }
 
     /**
+     * Аннулировать отдельный матч тура или вернуть его в зачёт.
+     *
+     * Матч остаётся в составе и прогнозы на него тоже — просто перестаёт считаться. Если
+     * итоги тура уже подведены, они сразу пересчитываются без этого матча: иначе в зачёте
+     * остались бы баллы, которых больше нет.
+     */
+    @Transactional
+    public SelectionDtos.RoundInfo setMatchCancelled(AppUser user, Long groupId,
+                                                     LocalDate roundKey, Long matchId,
+                                                     boolean cancelled) {
+        access.require(user, groupId);
+        access.requireOwner(user, groupId);
+        RoundMatch row = selection.findByGroupIdAndRoundWeek(groupId, roundKey).stream()
+                .filter(rm -> rm.getMatchId().equals(matchId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Этого матча в туре нет"));
+        row.setCancelled(cancelled);
+        selection.save(row);
+
+        String tail = "";
+        if (finishedRounds.existsByGroupIdAndRoundWeek(groupId, roundKey)) {
+            // итоги уже подведены: пересчитываем их тут же, без ожидания получаса
+            if (finalizer.recount(groupId, roundKey)) {
+                tail = ". Итоги тура пересчитаны";
+            } else {
+                finalizer.dropResults(groupId, roundKey);
+                tail = ". Считать в туре больше нечего, итоги сняты";
+            }
+        }
+        com.example.predictor.domain.GroupRound round =
+                rounds.findByGroupIdAndRoundKey(groupId, roundKey).orElse(null);
+        return new SelectionDtos.RoundInfo(roundKey, round == null ? null : round.getTitle(),
+                round != null && round.isFriendly(),
+                (cancelled ? "Матч аннулирован: в баллы он не идёт" : "Матч снова в зачёте")
+                        + tail);
+    }
+
+    /**
      * Удалить пустой тур.
      *
      * Нужен, когда тур завёлся лишним: автосостав однажды создал вторую карточку на те же

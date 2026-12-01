@@ -257,7 +257,7 @@ public class RoundService {
                     Seasons.of(seasonDay(week, e.getValue().get(0).getKickoffAt()),
                             groupSeasons),
                     outOfByRound.getOrDefault(week, 0), started2,
-                    cancelled.contains(week)));
+                    cancelled.contains(week), ms.isOwner()));
         }
 
         // Пустые туры показываются только тому, кто собирает состав: ему нужно место, куда
@@ -271,7 +271,7 @@ public class RoundService {
                             friendly.contains(week), List.of(), null,
                             Seasons.of(week, groupSeasons),
                             outOfByRound.getOrDefault(week, 0), 0,
-                            cancelled.contains(week)));
+                            cancelled.contains(week), ms.isOwner()));
                 }
             }
         }
@@ -315,6 +315,11 @@ public class RoundService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,
                     "В этом туре пока нет матчей: владелец группы ещё не выбрал их");
         }
+
+        // аннулированные матчи остаются на экране с пометкой, но в баллы не идут
+        Set<Long> cancelledMatches = roundMatches.cancelledIn(groupId, week);
+        List<FootballMatch> countingMatches = new ArrayList<>(weekMatches);
+        countingMatches.removeIf(m -> cancelledMatches.contains(m.getId()));
 
         Rules rules = rulesService.rulesFor(group, week);
         boolean frozen = rulesService.isFrozen(groupId, week);
@@ -430,11 +435,13 @@ public class RoundService {
                     detail, summaryOf(forMatch, mine, visible), info.kind().name(), decision, isOpen, locked, forMatch.size(), memberList.size(), myView, visible, others,
                     forms.get(formKey(competitionId(m), m.getHomeTeam())),
                     forms.get(formKey(competitionId(m), m.getAwayTeam())),
-                    headToHeadOf(h2h.get(m.getId()))));
+                    headToHeadOf(h2h.get(m.getId())),
+                    cancelledMatches.contains(m.getId())));
         }
 
         // кто играет вне конкурса: их баллы в таблице есть, а шаурма их не касается
         Set<Long> outOfCompetition = exhibitionService.of(groupId, week);
+
 
         // таблица тура: итоговая, если тур подведён, иначе предварительная по сыгранным матчам
         List<RoundResult> finalRows = results.findByGroupIdAndRoundWeekOrderByPlaceAscUserIdAsc(groupId, week);
@@ -461,7 +468,7 @@ public class RoundService {
                         outOfCompetition.contains(r.getUserId())));
             }
         } else {
-            standings = provisional(weekMatches, memberList, all, rules, names, infos, jokers,
+            standings = provisional(countingMatches, memberList, all, rules, names, infos, jokers,
                     jerseys, scores, outOfCompetition);
         }
         String tiebreakNote = TiebreakNotes.note(scores, rules.tiebreakers());
@@ -543,6 +550,9 @@ public class RoundService {
                 friendly, tiebreakNote,
                 // пересчёт нужен, только когда итоги уже подведены, и только владельцу
                 finalized && ms.isOwner(),
+                ms.isOwner(),
+                groupRounds.findByGroupIdAndRoundKey(groupId, week)
+                        .map(com.example.predictor.domain.GroupRound::isCancelled).orElse(false),
                 outOfCompetition.contains(me), canChooseCompetition, outOfNames);
     }
 

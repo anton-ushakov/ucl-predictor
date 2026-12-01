@@ -206,8 +206,9 @@ public class RoundFinalizer {
                 .map(com.example.predictor.domain.GroupRound::isCancelled).orElse(false)) {
             return false;
         }
-        // тур состоит только из матчей, отобранных владельцем группы
-        List<FootballMatch> weekMatches = roundMatches.forRound(groupId, week);
+        // тур состоит только из матчей, отобранных владельцем группы; аннулированные
+        // остаются в составе, но в подсчёт не идут
+        List<FootballMatch> weekMatches = roundMatches.countingIn(groupId, week);
         if (weekMatches.isEmpty()) {
             return false;
         }

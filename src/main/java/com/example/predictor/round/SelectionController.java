@@ -113,6 +113,18 @@ public class SelectionController {
         return service.setCancelled(user, groupId, roundKey, request.cancelled());
     }
 
+    /** Аннулировать отдельный матч тура или вернуть его в зачёт. Только владелец. */
+    @PutMapping("/rounds/{roundKey}/matches/{matchId}/cancelled")
+    public SelectionDtos.RoundInfo setMatchCancelled(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("roundKey") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate roundKey,
+            @PathVariable("matchId") Long matchId,
+            @Valid @RequestBody SelectionDtos.CancelRoundRequest request) {
+        AppUser user = auth.authenticate(authorization);
+        return service.setMatchCancelled(user, groupId, roundKey, matchId, request.cancelled());
+    }
+
     /** Перенести все матчи тура в другой тур вместе с прогнозами. */
     @PutMapping("/rounds/{roundKey}/move")
     public SelectionDtos.RoundInfo moveRound(

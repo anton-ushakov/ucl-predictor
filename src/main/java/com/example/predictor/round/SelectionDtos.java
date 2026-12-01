@@ -53,7 +53,8 @@ public final class SelectionDtos {
                                 List<CompetitionDto> competitions, List<SelectableMatch> matches,
                                 String note,
                                 LocalDate roundKey, String roundTitle,
-                                boolean roundFriendly, List<RoundOption> rounds,
+                                boolean roundFriendly, boolean roundCancelled,
+                                List<RoundOption> rounds,
                                 /** Весь состав тура, из всех турниров: нужен для переноса. */
                                 List<RoundMatchItem> roundMatches) {
     }
@@ -84,6 +85,11 @@ public final class SelectionDtos {
 
     /** Товарищеский тур: победитель есть, шаурмы нет. */
     public record FriendlyRequest(@NotNull Boolean friendly) {
+    }
+
+    /** Аннулировать тур или вернуть его в зачёт. */
+    public record CancelRoundRequest(
+            @jakarta.validation.constraints.NotNull Boolean cancelled) {
     }
 
     /**

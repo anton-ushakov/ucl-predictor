@@ -159,6 +159,29 @@ public class RoundFinalizer {
     }
 
     /**
+     * Снять итоги тура: убрать его из зачёта сезона и отменить долги по шаурме.
+     *
+     * Прогнозы остаются: люди сдали их честно, виноват сбор тура, а не они. Возвращается
+     * число снятых строк — по нему видно, было ли что снимать.
+     */
+    public int dropResults(Long groupId, LocalDate roundKey) {
+        Integer dropped = tx.execute(status -> {
+            int count = results.findByGroupIdAndRoundWeekOrderByPlaceAscUserIdAsc(groupId, roundKey)
+                    .size();
+            results.deleteByGroupIdAndRoundWeek(groupId, roundKey);
+            results.flush();
+            for (var debt : debts.findByGroupIdAndRoundWeekAndSettledAtIsNull(groupId, roundKey)) {
+                debts.delete(debt);
+            }
+            return count;
+        });
+        if (dropped != null && dropped > 0) {
+            log.info("Итоги тура {} группы {} сняты: строк {}", roundKey, groupId, dropped);
+        }
+        return dropped == null ? 0 : dropped;
+    }
+
+    /**
      * С какого момента счёт матча можно считать окончательным.
      *
      * Отсчитываем от времени, когда счёт перестал меняться, а не от начала матча: матч с
@@ -175,6 +198,12 @@ public class RoundFinalizer {
     private boolean finalizeRound(Long groupId, LocalDate week) {
         FriendGroup group = groups.findById(groupId).orElse(null);
         if (group == null) {
+            return false;
+        }
+        // Аннулированный тур не подводится: иначе снятые итоги вернулись бы сами
+        // через полчаса, вместе с баллами в зачёте и долгами по шаурме.
+        if (groupRounds.findByGroupIdAndRoundKey(groupId, week)
+                .map(com.example.predictor.domain.GroupRound::isCancelled).orElse(false)) {
             return false;
         }
         // тур состоит только из матчей, отобранных владельцем группы

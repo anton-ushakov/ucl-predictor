@@ -47,6 +47,7 @@ public class MatchSelectionService {
     private final com.example.predictor.repository.GroupRoundRepository rounds;
     private final com.example.predictor.repository.RoundResultRepository finishedRounds;
     private final com.example.predictor.repository.RoundJokerRepository jokers;
+    private final RoundFinalizer finalizer;
     private final PredictionRepository predictions;
     private final AppTime time;
     private final TeamNamesService teamNames;
@@ -63,8 +64,10 @@ public class MatchSelectionService {
                                  com.example.predictor.names.TeamCatalogService catalog,
                                 com.example.predictor.repository.GroupRoundRepository rounds,
                                 com.example.predictor.repository.RoundResultRepository finishedRounds,
-                                com.example.predictor.repository.RoundJokerRepository jokers) {
+                                com.example.predictor.repository.RoundJokerRepository jokers,
+                                RoundFinalizer finalizer) {
         this.jokers = jokers;
+        this.finalizer = finalizer;
         this.catalog = catalog;
         this.autos = autos;
         this.autoSelection = autoSelection;
@@ -171,7 +174,8 @@ public class MatchSelectionService {
                 auto.contains(chosen.getId()), selected.size(),
                 all.stream().map(c -> toDto(c, auto)).toList(), views, note,
                 key, round == null ? null : round.getTitle(),
-                round != null && round.isFriendly(), roundOptions(groupId),
+                round != null && round.isFriendly(), round != null && round.isCancelled(),
+                roundOptions(groupId),
                 roundMatches(groupId, selectedIds, names));
     }
 
@@ -404,6 +408,45 @@ public class MatchSelectionService {
         return new SelectionDtos.RoundInfo(targetKey, title, target != null && target.isFriendly(),
                 "Перенесено матчей: " + moving.size() + ", прогнозы остались при них"
                         + (moving.size() == inRound.size() ? ". Пустой тур удалён" : ""));
+    }
+
+    /**
+     * Аннулировать тур или вернуть его в зачёт.
+     *
+     * Тур собрался по ошибке, а прогнозы в нём уже сдали и итоги подвелись — удалять
+     * такое нельзя: прогнозы настоящие. Поэтому тур остаётся, но его итоги снимаются с
+     * зачёта сезона, долги по шаурме этого тура отменяются, и подводиться заново он не
+     * будет, пока отметку не снимут. Снимут — ближайший подсчёт посчитает тур обычным
+     * порядком.
+     */
+    @Transactional
+    public SelectionDtos.RoundInfo setCancelled(AppUser user, Long groupId, LocalDate roundKey,
+                                                boolean cancelled) {
+        Membership ms = access.require(user, groupId);
+        access.requireOwner(user, groupId);
+        com.example.predictor.domain.GroupRound round =
+                rounds.findByGroupIdAndRoundKey(groupId, roundKey).orElse(null);
+        if (round == null) {
+            if (selection.findByGroupIdAndRoundWeek(groupId, roundKey).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Тур не найден");
+            }
+            // записи о туре не было: заводим её, иначе отметку негде хранить
+            round = rounds.save(new com.example.predictor.domain.GroupRound(groupId, roundKey,
+                    null, false, Instant.now(), user.getId()));
+        }
+        round.setCancelled(cancelled);
+        rounds.save(round);
+
+        if (!cancelled) {
+            return new SelectionDtos.RoundInfo(roundKey, round.getTitle(), round.isFriendly(),
+                    "Тур снова в зачёте: итоги подведутся при ближайшем подсчёте");
+        }
+        int dropped = finalizer.dropResults(groupId, roundKey);
+        String message = dropped > 0
+                ? "Тур аннулирован, итоги сняты с зачёта (строк: " + dropped + "). "
+                        + "Прогнозы остались на месте"
+                : "Тур аннулирован: в зачёт он не пойдёт. Прогнозы остались на месте";
+        return new SelectionDtos.RoundInfo(roundKey, round.getTitle(), round.isFriendly(), message);
     }
 
     /**

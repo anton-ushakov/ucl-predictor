@@ -102,6 +102,17 @@ public class SelectionController {
         return service.renameRound(user, groupId, roundKey, request.title());
     }
 
+    /** Аннулировать тур (снять итоги с зачёта) или вернуть его в зачёт. Только владелец. */
+    @PutMapping("/rounds/{roundKey}/cancelled")
+    public SelectionDtos.RoundInfo setCancelled(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("roundKey") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate roundKey,
+            @Valid @RequestBody SelectionDtos.CancelRoundRequest request) {
+        AppUser user = auth.authenticate(authorization);
+        return service.setCancelled(user, groupId, roundKey, request.cancelled());
+    }
+
     /** Перенести все матчи тура в другой тур вместе с прогнозами. */
     @PutMapping("/rounds/{roundKey}/move")
     public SelectionDtos.RoundInfo moveRound(

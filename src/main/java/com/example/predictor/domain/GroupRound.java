@@ -69,6 +69,21 @@ public class GroupRound {
         this.createdBy = createdBy;
     }
 
+    /**
+     * Тур аннулирован: в зачёт сезона не идёт и шаурму не разыгрывает. Прогнозы при этом
+     * остаются на месте — виноват не тот, кто их сделал.
+     */
+    @Column(name = "cancelled", nullable = false)
+    private boolean cancelled = false;
+
+    public void setCancelled(boolean cancelled) {
+        this.cancelled = cancelled;
+    }
+
+    public boolean isCancelled() {
+        return cancelled;
+    }
+
     public Long getId() {
         return id;
     }

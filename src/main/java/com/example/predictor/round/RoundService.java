@@ -151,12 +151,17 @@ public class RoundService {
         // названия и режим туров: их задают те, кто собирает состав
         Map<LocalDate, String> titles = new HashMap<>();
         Set<LocalDate> friendly = new HashSet<>();
+        // аннулированные туры: в зачёт не идут, но из списка не исчезают
+        Set<LocalDate> cancelled = new HashSet<>();
         for (com.example.predictor.domain.GroupRound round
                 : groupRounds.findByGroupIdAndRoundKeyBetweenOrderByRoundKeyAsc(groupId, from,
                 keysTo)) {
             titles.put(round.getRoundKey(), round.getTitle());
             if (round.isFriendly()) {
                 friendly.add(round.getRoundKey());
+            }
+            if (round.isCancelled()) {
+                cancelled.add(round.getRoundKey());
             }
         }
 
@@ -251,7 +256,8 @@ public class RoundService {
                     friendly.contains(week), competitions, winnerOf(winners.get(week)),
                     Seasons.of(seasonDay(week, e.getValue().get(0).getKickoffAt()),
                             groupSeasons),
-                    outOfByRound.getOrDefault(week, 0), started2));
+                    outOfByRound.getOrDefault(week, 0), started2,
+                    cancelled.contains(week)));
         }
 
         // Пустые туры показываются только тому, кто собирает состав: ему нужно место, куда
@@ -264,7 +270,8 @@ public class RoundService {
                             0, memberList.size(), canSelect, titles.get(week), null,
                             friendly.contains(week), List.of(), null,
                             Seasons.of(week, groupSeasons),
-                            outOfByRound.getOrDefault(week, 0), 0));
+                            outOfByRound.getOrDefault(week, 0), 0,
+                            cancelled.contains(week)));
                 }
             }
         }

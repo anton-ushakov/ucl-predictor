@@ -151,7 +151,9 @@ public final class RoundDtos {
                                 * Сколько человек начали тур: есть хоть один прогноз.
                                 * membersPredicted считает только тех, кто сдал весь тур.
                                 */
-                               int membersStarted) {
+                               int membersStarted,
+                               /** Тур аннулирован: в зачёт сезона он не идёт. */
+                               boolean cancelled) {
     }
 
     public record Entry(@NotNull Long matchId,

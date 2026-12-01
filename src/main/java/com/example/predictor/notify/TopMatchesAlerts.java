@@ -50,9 +50,12 @@ public class TopMatchesAlerts {
     public void tooFew(FriendGroup group, LocalDate roundKey, int available, int wanted,
                        Instant now) {
         String key = "top-few:" + group.getId() + ":" + roundKey + ":" + available + ":" + wanted;
+        // Это разговор про настройку, а менять её может только владелец группы. Остальным
+        // сообщение ничего не давало: их звали поправить то, чего они не видят.
         List<Long> ids = new ArrayList<>();
         for (GroupMember gm : members.findAllWithUser(group.getId())) {
-            if (!gm.getUser().isBlocked()) {
+            if (gm.getRole() == com.example.predictor.domain.GroupRole.OWNER
+                    && !gm.getUser().isBlocked()) {
                 ids.add(gm.getUser().getId());
             }
         }

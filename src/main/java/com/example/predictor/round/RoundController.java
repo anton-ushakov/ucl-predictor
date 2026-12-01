@@ -107,6 +107,33 @@ public class RoundController {
         return rounds.submit(user, groupId, week, request);
     }
 
+    /** Что осталось загадать за подопечного участника. */
+    @GetMapping("/rounds/{week}/predictions/for/{userId}")
+    public RoundDtos.ProxyRound proxyRound(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("week") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate week,
+            @PathVariable("userId") Long userId) {
+        AppUser user = auth.authenticate(authorization);
+        return rounds.proxyRound(user, groupId, week, userId);
+    }
+
+    /**
+     * Сохранить прогноз за подопечного участника. Правила те же, что и для своего; рядом с
+     * прогнозом сохраняется, кто его внёс, и это видно всем в туре.
+     */
+    @PostMapping("/rounds/{week}/predictions/for/{userId}")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SubmitResult submitFor(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("week") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate week,
+            @PathVariable("userId") Long userId,
+            @Valid @RequestBody SubmitRequest request) {
+        AppUser user = auth.authenticate(authorization);
+        return rounds.submitFor(user, groupId, week, userId, request);
+    }
+
     /**
      * Владелец решает, что делать с матчем, по которому нет данных о добавочном времени или пенальти:
      * предложить счёт по основному времени (true, нужно согласие остальных участников тура)

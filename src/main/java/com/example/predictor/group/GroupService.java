@@ -26,8 +26,10 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @Service
 public class GroupService {
@@ -42,7 +44,13 @@ public class GroupService {
     public record MemberDto(Long userId, String username, String badge, GroupRole role,
                             boolean helper, boolean leader, boolean lastWinner,
                             /** Всегда вне конкурса: баллы в зачёт сезона, шаурма мимо. */
-                            boolean alwaysExhibition) {
+                            boolean alwaysExhibition,
+                            /**
+                             * Кто вносит прогнозы за него, если не он сам: имя для показа
+                             * всем и признак «это я» — по нему приложение и предлагает
+                             * сделать прогноз за подопечного.
+                             */
+                            String proxyName, boolean proxyMine) {
     }
 
     /**
@@ -186,12 +194,19 @@ public class GroupService {
         FriendGroup g = ms.group();
         // майки: жёлтая у лидера сезона, красная у победителя последнего тура
         com.example.predictor.round.LeaderService.Jerseys jerseys = leaderService.jerseys(groupId);
-        List<MemberDto> memberDtos = members.findAllWithUser(g.getId()).stream()
+        List<GroupMember> all = members.findAllWithUser(g.getId());
+        Map<Long, String> names = new HashMap<>();
+        for (GroupMember m : all) {
+            names.put(m.getUser().getId(), m.getUser().getUsername());
+        }
+        List<MemberDto> memberDtos = all.stream()
                 .map(m -> new MemberDto(m.getUser().getId(), m.getUser().getUsername(),
                         m.getUser().getBadge(), m.getRole(), m.isHelper(),
                         jerseys.leader(m.getUser().getId()),
                         jerseys.lastWinner(m.getUser().getId()),
-                        m.isAlwaysExhibition()))
+                        m.isAlwaysExhibition(),
+                        m.getProxyBy() == null ? null : names.get(m.getProxyBy()),
+                        current.getId().equals(m.getProxyBy())))
                 .toList();
         SettingsDto settings = new SettingsDto(g.getLockMinutesBefore(),
                 g.tiebreakerList().stream().map(Enum::name).toList(), g.getRevealMode(),
@@ -272,7 +287,7 @@ public class GroupService {
         // майки здесь не нужны: ответ про одну роль, экран перечитает список целиком
         return new MemberDto(userId, member.getUser().getUsername(), member.getUser().getBadge(),
                 member.getRole(), member.isHelper(), false, false,
-                member.isAlwaysExhibition());
+                member.isAlwaysExhibition(), null, current.getId().equals(member.getProxyBy()));
     }
 
     /**
@@ -289,7 +304,39 @@ public class GroupService {
         member.setAlwaysExhibition(always);
         members.save(member);
         return new MemberDto(userId, member.getUser().getUsername(), member.getUser().getBadge(),
-                member.getRole(), member.isHelper(), false, false, always);
+                member.getRole(), member.isHelper(), false, false, always, null,
+                current.getId().equals(member.getProxyBy()));
+    }
+
+    /**
+     * Разрешить владельцу вносить прогнозы за участника.
+     *
+     * Это для подопечных учёток — скажем, для бота, который играет вне конкурса: его
+     * прогноз всё равно набирает владелец, и выходить ради этого из своей учётки глупо.
+     * Отмечает только владелец и только на себя: назначить вносящим кого-то третьего
+     * нельзя, иначе это стало бы способом раздать чужие прогнозы по рукам. Кто внёс
+     * прогноз, видно в туре всем — спрятать это нельзя.
+     */
+    @Transactional
+    public MemberDto setProxy(AppUser current, Long groupId, Long userId, boolean on) {
+        access.requireOwner(current, groupId);
+        if (current.getId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Свои прогнозы вы и так вносите сами");
+        }
+        GroupMember member = members.findMembership(groupId, userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "В этой группе нет такого участника"));
+        if (member.getRole() == GroupRole.OWNER) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "За владельца группы прогнозы не вносят");
+        }
+        member.setProxyBy(on ? current.getId() : null);
+        members.save(member);
+        return new MemberDto(userId, member.getUser().getUsername(), member.getUser().getBadge(),
+                member.getRole(), member.isHelper(), false, false,
+                member.isAlwaysExhibition(),
+                on ? current.getUsername() : null, on);
     }
 
     /**

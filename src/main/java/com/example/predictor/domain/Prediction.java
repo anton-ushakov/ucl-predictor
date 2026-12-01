@@ -40,17 +40,30 @@ public class Prediction {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    /**
+     * Кто внёс прогноз, если это был не сам участник. Пусто — внёс он сам. Скрыть это
+     * нельзя: в туре рядом с прогнозом так и написано, чьими руками он сделан.
+     */
+    @Column(name = "entered_by", updatable = false)
+    private Long enteredBy;
+
     protected Prediction() {
     }
 
     public Prediction(FriendGroup group, AppUser user, FootballMatch match,
                       int homeGoals, int awayGoals, Instant createdAt) {
+        this(group, user, match, homeGoals, awayGoals, createdAt, null);
+    }
+
+    public Prediction(FriendGroup group, AppUser user, FootballMatch match,
+                      int homeGoals, int awayGoals, Instant createdAt, Long enteredBy) {
         this.group = group;
         this.user = user;
         this.match = match;
         this.homeGoals = homeGoals;
         this.awayGoals = awayGoals;
         this.createdAt = createdAt;
+        this.enteredBy = enteredBy;
     }
 
     public Long getId() { return id; }
@@ -60,4 +73,5 @@ public class Prediction {
     public int getHomeGoals() { return homeGoals; }
     public int getAwayGoals() { return awayGoals; }
     public Instant getCreatedAt() { return createdAt; }
+    public Long getEnteredBy() { return enteredBy; }
 }

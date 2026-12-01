@@ -52,6 +52,10 @@ public class GroupController {
             @Min(1) @Max(30) Integer topMatchesMin) {
     }
 
+    /** on=true: владелец вносит прогнозы за этого участника. */
+    public record ProxyRequest(@NotNull Boolean on) {
+    }
+
     public record AlwaysExhibitionRequest(@NotNull Boolean always) {
     }
 
@@ -164,6 +168,21 @@ public class GroupController {
             @Valid @RequestBody AlwaysExhibitionRequest request) {
         AppUser user = auth.authenticate(authorization);
         return groups.setAlwaysExhibition(user, groupId, userId, request.always());
+    }
+
+    /**
+     * Прогнозы за участника вносит владелец. Для подопечных учёток: бот играет вне
+     * конкурса, прогноз за него всё равно набирает владелец, и выходить ради этого из
+     * своей учётки больше не нужно. Кто внёс прогноз, в туре видно всем.
+     */
+    @PutMapping("/{groupId}/members/{userId}/proxy")
+    public GroupService.MemberDto setProxy(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId,
+            @PathVariable("userId") Long userId,
+            @Valid @RequestBody ProxyRequest request) {
+        AppUser user = auth.authenticate(authorization);
+        return groups.setProxy(user, groupId, userId, request.on());
     }
 
     /** Переименовать группу (только владелец). */

@@ -44,7 +44,13 @@ public final class RoundDtos {
     public record OtherPrediction(Long userId, String username, String badge,
                                   int homeGoals, int awayGoals,
                                   Instant savedAt, Integer points, boolean joker,
-                                  boolean leader, boolean lastWinner) {
+                                  boolean leader, boolean lastWinner,
+                                  /**
+                                   * Кто внёс этот прогноз, если не сам участник. Видно
+                                   * всем: прогноз за подопечную учётку не выдаётся за её
+                                   * собственный.
+                                   */
+                                  String enteredBy) {
     }
 
     /**
@@ -75,6 +81,27 @@ public final class RoundDtos {
     }
 
     /** Личные встречи: сколько матчей и как они разошлись. */
+    /**
+     * Матч в прогнозе за подопечного участника. open=false — прогноз уже внесён или
+     * приём закрыт; тогда homeGoals/awayGoals показывают, что стоит сейчас.
+     */
+    public record ProxyMatch(Long matchId, String homeTeam, String awayTeam, Instant kickoffAt,
+                             boolean open, Integer homeGoals, Integer awayGoals, String note) {
+    }
+
+    /**
+     * Подопечный участник, за которого я могу внести прогноз в этом туре.
+     * pending — сколько матчей за него ещё не загадано.
+     */
+    public record ProxyMember(Long userId, String username, String badge, int pending) {
+    }
+
+    /** Тур глазами того, кто вносит прогноз за участника. */
+    public record ProxyRound(Long userId, String username, String badge, LocalDate week,
+                             String title, List<ProxyMatch> matches, boolean canSubmit,
+                             String note) {
+    }
+
     /** Личные встречи: последние матчи этих команд, какие знает источник (просим десять). */
     public record HeadToHeadView(int total, int homeWins, int draws, int awayWins) {
     }
@@ -133,7 +160,12 @@ public final class RoundDtos {
                             /** Пока итоги не подведены, решение можно поменять. */
                             boolean canChooseCompetition,
                             /** Кто ещё играет вне конкурса. */
-                            List<String> outOfCompetition) {
+                            List<String> outOfCompetition,
+                            /**
+                             * За кого я могу внести прогноз, не выходя из своей учётки:
+                             * подопечные учётки, которые отметил владелец группы.
+                             */
+                            List<ProxyMember> proxyFor) {
     }
 
     /**

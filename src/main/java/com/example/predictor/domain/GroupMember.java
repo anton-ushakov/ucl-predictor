@@ -39,6 +39,14 @@ public class GroupMember {
     @Column(name = "always_exhibition", nullable = false)
     private boolean alwaysExhibition = false;
 
+    /**
+     * Кто вносит прогнозы за этого участника. Пусто — только он сам. Ставит владелец
+     * группы и только на себя: подопечная учётка (скажем, бот) живёт у него, и выходить
+     * из своей ради её прогноза незачем. Кто внёс прогноз, видно в туре каждому.
+     */
+    @Column(name = "proxy_by")
+    private Long proxyBy;
+
     protected GroupMember() {
     }
 
@@ -60,6 +68,12 @@ public class GroupMember {
     }
 
     public boolean isAlwaysExhibition() { return alwaysExhibition; }
+
+    public void setProxyBy(Long proxyBy) {
+        this.proxyBy = proxyBy;
+    }
+
+    public Long getProxyBy() { return proxyBy; }
 
     public GroupMemberId getId() { return id; }
     public FriendGroup getGroup() { return group; }

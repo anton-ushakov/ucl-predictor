@@ -423,7 +423,10 @@ public class RoundService {
                                 p.getHomeGoals(), p.getAwayGoals(), p.getCreatedAt(),
                                 pointsFor(m, p, info, rules.scoring(), hisJoker), hisJoker,
                                 jerseys.leader(p.getUser().getId()),
-                                jerseys.lastWinner(p.getUser().getId())));
+                                jerseys.lastWinner(p.getUser().getId()),
+                                p.getEnteredBy() == null ? null
+                                        : names.getOrDefault(p.getEnteredBy(), UserLabel.UNKNOWN)
+                                                .username()));
                     }
                 }
             }
@@ -578,7 +581,8 @@ public class RoundService {
                 finalized && ms.isOwner(),
                 ms.isOwner(),
                 roundCancelled,
-                outOfCompetition.contains(me), canChooseCompetition, outOfNames);
+                outOfCompetition.contains(me), canChooseCompetition, outOfNames,
+                proxyMembers(memberList, me, countingMatches, cancelledMatches, byMatch, rules, now));
     }
 
     private List<StandingRow> provisional(List<FootballMatch> weekMatches, List<GroupMember> memberList,
@@ -655,7 +659,137 @@ public class RoundService {
      */
     @Transactional
     public SubmitResult submit(AppUser user, Long groupId, LocalDate week, SubmitRequest request) {
-        Membership ms = access.require(user, groupId);
+        access.require(user, groupId);
+        return submitAs(user, user.getId(), groupId, week, request);
+    }
+
+    /**
+     * Прогноз за подопечного участника: вносит тот, кого владелец на это отметил.
+     *
+     * Правила ровно те же, что и для своего прогноза: сроки, режим сдачи, запрет на
+     * изменение после сохранения. Разница одна — рядом с прогнозом сохраняется, чьими
+     * руками он сделан, и это видно всем в туре.
+     */
+    @Transactional
+    public SubmitResult submitFor(AppUser actor, Long groupId, LocalDate week, Long memberId,
+                                  SubmitRequest request) {
+        requireProxy(actor, groupId, memberId);
+        return submitAs(actor, memberId, groupId, week, request);
+    }
+
+    /**
+     * Кому разрешено вносить прогнозы за участника. Отмечает владелец и только на себя,
+     * поэтому проверка короткая: совпал ли вносящий с отметкой.
+     */
+    private GroupMember requireProxy(AppUser actor, Long groupId, Long memberId) {
+        access.require(actor, groupId);
+        GroupMember member = members.findMembership(groupId, memberId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "В этой группе нет такого участника"));
+        if (!actor.getId().equals(member.getProxyBy())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Прогнозы за этого участника вносит только он сам");
+        }
+        return member;
+    }
+
+    /**
+     * За кого я могу внести прогноз в этом туре и сколько матчей за них ещё не загадано.
+     *
+     * Список почти всегда пуст: подопечные учётки есть не у всех и не везде. Поэтому
+     * считаем прямо здесь, без отдельного запроса с телефона.
+     */
+    private List<RoundDtos.ProxyMember> proxyMembers(List<GroupMember> memberList, Long me,
+                                                     List<FootballMatch> countingMatches,
+                                                     Set<Long> cancelledMatches,
+                                                     Map<Long, List<Prediction>> byMatch,
+                                                     Rules rules, Instant now) {
+        List<RoundDtos.ProxyMember> out = new ArrayList<>();
+        for (GroupMember gm : memberList) {
+            if (!me.equals(gm.getProxyBy())) {
+                continue;
+            }
+            Long his = gm.getUser().getId();
+            int pending = 0;
+            for (FootballMatch m : countingMatches) {
+                if (cancelledMatches.contains(m.getId())
+                        || m.getStatus() != MatchStatus.SCHEDULED
+                        || RevealPolicy.locked(now, rules.lockAt(m.getKickoffAt()), m.getStatus())) {
+                    continue;
+                }
+                boolean hasHis = false;
+                for (Prediction p : byMatch.getOrDefault(m.getId(), List.of())) {
+                    if (p.getUser().getId().equals(his)) {
+                        hasHis = true;
+                        break;
+                    }
+                }
+                if (!hasHis) {
+                    pending++;
+                }
+            }
+            UserLabel label = UserLabel.of(gm.getUser());
+            out.add(new RoundDtos.ProxyMember(his, label.username(), label.badge(), pending));
+        }
+        return out;
+    }
+
+    /**
+     * Что осталось загадать за подопечного участника: матчи тура, открытые для него, и то,
+     * что за него уже внесено. Отдельный экран, а не чужой тур целиком: чужие прогнозы в
+     * нём не показываются, чтобы вносящий не подглядывал за остальных.
+     */
+    @Transactional(readOnly = true)
+    public RoundDtos.ProxyRound proxyRound(AppUser actor, Long groupId, LocalDate week,
+                                           Long memberId) {
+        GroupMember member = requireProxy(actor, groupId, memberId);
+        Membership ms = access.require(actor, groupId);
+        requireRoundKey(week);
+        List<FootballMatch> weekMatches = roundMatches.forRound(groupId, week);
+        if (weekMatches.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "В этом туре нет матчей");
+        }
+        Set<Long> cancelled = roundMatches.cancelledIn(groupId, week);
+        Rules rules = rulesService.rulesFor(ms.group(), week);
+        TeamNameMap teamLabels = teamNames.mapFor(ms.group());
+        Map<Long, Prediction> his = new HashMap<>();
+        for (Prediction p : predictions.findForRound(groupId, week)) {
+            if (p.getUser().getId().equals(memberId)) {
+                his.put(p.getMatch().getId(), p);
+            }
+        }
+        Instant now = Instant.now();
+        List<RoundDtos.ProxyMatch> items = new ArrayList<>();
+        int open = 0;
+        for (FootballMatch m : weekMatches) {
+            if (cancelled.contains(m.getId())) {
+                continue;
+            }
+            Prediction p = his.get(m.getId());
+            boolean locked = RevealPolicy.locked(now, rules.lockAt(m.getKickoffAt()), m.getStatus());
+            boolean isOpen = m.getStatus() == MatchStatus.SCHEDULED && !locked && p == null;
+            if (isOpen) {
+                open++;
+            }
+            String note = p != null ? "прогноз уже внесён" : locked ? "приём закрыт" : null;
+            items.add(new RoundDtos.ProxyMatch(m.getId(),
+                    teamLabels.display(m.getHomeTeam()), teamLabels.display(m.getAwayTeam()),
+                    m.getKickoffAt(), isOpen,
+                    p == null ? null : p.getHomeGoals(), p == null ? null : p.getAwayGoals(),
+                    note));
+        }
+        String title = groupRounds.findByGroupIdAndRoundKey(groupId, week)
+                .map(com.example.predictor.domain.GroupRound::getTitle).orElse(null);
+        String note = open == 0
+                ? "Загадывать нечего: за этого участника всё внесено или приём уже закрыт"
+                : rules.submissionMode().getDescription();
+        return new RoundDtos.ProxyRound(memberId, UserLabel.of(member.getUser()).username(),
+                member.getUser().getBadge(), week, title, items, open > 0, note);
+    }
+
+    private SubmitResult submitAs(AppUser actor, Long targetId, Long groupId, LocalDate week,
+                                  SubmitRequest request) {
+        Membership ms = access.require(actor, groupId);
         FriendGroup group = ms.group();
         requireRoundKey(week);
         if (week.isAfter(time.lastRoundKey())) {
@@ -674,7 +808,7 @@ public class RoundService {
         rulesService.freezeIfAbsent(group, week);
         Rules rules = rulesService.rulesFor(group, week);
 
-        Long me = user.getId();
+        Long me = targetId;
         Set<Long> mineIds = new HashSet<>();
         for (Prediction p : predictions.findForRound(groupId, week)) {
             if (p.getUser().getId().equals(me)) {
@@ -709,9 +843,13 @@ public class RoundService {
         }
 
         AppUser userRef = users.getReferenceById(me);
+        // чужой рукой — отмечаем это в самом прогнозе; свой прогноз остаётся без отметки
+        boolean byProxy = !actor.getId().equals(me);
+        Long enteredBy = byProxy ? actor.getId() : null;
         List<Prediction> toSave = new ArrayList<>();
         for (SubmissionValidator.Entry e : entries) {
-            toSave.add(new Prediction(group, userRef, byId.get(e.matchId()), e.homeGoals(), e.awayGoals(), now));
+            toSave.add(new Prediction(group, userRef, byId.get(e.matchId()), e.homeGoals(),
+                    e.awayGoals(), now, enteredBy));
         }
         try {
             predictions.saveAll(toSave);
@@ -721,8 +859,9 @@ public class RoundService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Прогнозы уже сохранены. Обновите экран тура.");
         }
-        return new SubmitResult(toSave.size(), now,
-                "Прогнозы сохранены. Теперь вы видите прогнозы других участников на эти матчи.");
+        return new SubmitResult(toSave.size(), now, byProxy
+                ? "Прогноз внесён. Рядом с ним видно, что его сделали вы."
+                : "Прогнозы сохранены. Теперь вы видите прогнозы других участников на эти матчи.");
     }
 
     // ------------------------------------------------------------------ вспомогательное

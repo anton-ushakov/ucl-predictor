@@ -85,6 +85,48 @@ public class TopMatchesAlerts {
         sendAfterCommit(fresh);
     }
 
+    /**
+     * «Тур уже идёт — новый матч в него не добавлен».
+     *
+     * Подборка пересобирается каждые полчаса, и источник иногда отдаёт матч, которого
+     * раньше не было. Дописать его в тур, где уже сыгран первый матч, нельзя: у одних
+     * прогноз на него есть, у других его не было и быть не могло. Поэтому матч остаётся
+     * в стороне, а владелец решает сам — добавить руками или оставить как есть.
+     */
+    public void notAdded(FriendGroup group, LocalDate roundKey, Long matchId, String title,
+                         Instant now) {
+        String key = "top-late:" + group.getId() + ":" + roundKey + ":" + matchId;
+        List<Long> ids = new ArrayList<>();
+        for (GroupMember gm : members.findAllWithUser(group.getId())) {
+            if (gm.getRole() == com.example.predictor.domain.GroupRole.OWNER
+                    && !gm.getUser().isBlocked()) {
+                ids.add(gm.getUser().getId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return;
+        }
+        Set<Long> already = new HashSet<>();
+        for (Notification n : notifications.findExisting(ids, List.of(key))) {
+            already.add(n.getUserId());
+        }
+        String body = "В подборку просился матч " + title + ", но тур уже идёт, и состав в нём "
+                + "больше не меняется. Если матч нужен, добавьте его руками в «Состав тура» — "
+                + "но учтите, что те, кто уже сдал прогноз, загадать его не смогут.";
+        List<Notification> fresh = new ArrayList<>();
+        for (Long id : ids) {
+            if (!already.contains(id)) {
+                fresh.add(new Notification(id, group.getId(), NotificationType.SUMMARY, key,
+                        "Матч не добавлен в идущий тур", body, roundKey, now));
+            }
+        }
+        if (fresh.isEmpty()) {
+            return;
+        }
+        notifications.saveAll(fresh);
+        sendAfterCommit(fresh);
+    }
+
     static String matchWord(int count) {
         if (count % 10 == 1 && count % 100 != 11) {
             return "матч";

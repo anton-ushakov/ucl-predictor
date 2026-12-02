@@ -49,11 +49,14 @@ public class AutoSelectionService {
     private final AutoRounds autoRounds;
     private final RulesService rulesService;
     private final AppTime time;
+    private final com.example.predictor.notify.TopMatchesAlerts alerts;
 
     public AutoSelectionService(GroupAutoCompetitionRepository autos, FriendGroupRepository groups,
                                 GroupMemberRepository members, MatchRepository matches,
                                 RoundMatchRepository selection, RulesService rulesService,
-                                AppTime time, AutoRounds autoRounds) {
+                                AppTime time, AutoRounds autoRounds,
+                                com.example.predictor.notify.TopMatchesAlerts alerts) {
+        this.alerts = alerts;
         this.autoRounds = autoRounds;
         this.autos = autos;
         this.groups = groups;
@@ -120,6 +123,14 @@ public class AutoSelectionService {
             Instant lockAt = rulesService.rulesFor(group, round.getRoundKey())
                     .lockAt(m.getKickoffAt());
             if (RevealPolicy.locked(now, lockAt, m.getStatus())) {
+                continue;
+            }
+            // Тур уже идёт: состав закрыт, и матч, который источник отдал позже, в него
+            // не дописывается. У одних прогноз на него был бы, у других его не было и
+            // быть не могло — сравнивать такие прогнозы нечестно.
+            if (autoRounds.started(groupId, round.getRoundKey(), now)) {
+                alerts.notAdded(group, round.getRoundKey(), m.getId(),
+                        m.getHomeTeam() + " — " + m.getAwayTeam(), now);
                 continue;
             }
             selection.save(new RoundMatch(groupId, round.getRoundKey(), m.getId(), ownerId, now));

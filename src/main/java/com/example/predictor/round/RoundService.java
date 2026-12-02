@@ -227,9 +227,21 @@ public class RoundService {
                     playable.add(m.getId());
                 }
             }
-            // Готов — у кого есть прогноз на каждый матч. Начал — у кого есть хоть один:
-            // без этого числа тур, где половина состава добавилась позже, выглядит как
-            // тур, к которому никто не притронулся.
+            // Матчи, на которые приём ещё открыт: по ним и видно, остался ли у человека
+            // ход. Матч, начавшийся до того, как он сел за прогноз, ему уже не сдать, и
+            // держать его в «ещё не сделал» до конца тура незачем.
+            Set<Long> openNow = new HashSet<>();
+            for (FootballMatch m : counting) {
+                if (playable.contains(m.getId())
+                        && !RevealPolicy.locked(now, rules.lockAt(m.getKickoffAt()), m.getStatus())) {
+                    openNow.add(m.getId());
+                }
+            }
+            // Готов — тот, у кого прогноз есть и загадывать больше нечего: матч, успевший
+            // начаться до того, как человек сел за прогноз, ему уже не сдать, и держать
+            // его в «ещё не сделал» до конца тура незачем. Начал — у кого есть хоть один
+            // прогноз: без этого числа тур, где половина состава добавилась позже,
+            // выглядит как тур, к которому никто не притронулся.
             int ready = 0;
             int started2 = 0;
             for (GroupMember gm : memberList) {
@@ -244,10 +256,18 @@ public class RoundService {
                         break;
                     }
                 }
-                if (any) {
-                    started2++;
+                if (!any) {
+                    continue;
                 }
-                if (his.containsAll(playable)) {
+                started2++;
+                boolean hasMove = false;
+                for (Long id : openNow) {
+                    if (!his.contains(id)) {
+                        hasMove = true;
+                        break;
+                    }
+                }
+                if (!hasMove) {
                     ready++;
                 }
             }

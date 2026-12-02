@@ -3,6 +3,7 @@ package com.example.predictor.round;
 import com.example.predictor.domain.Competition;
 import com.example.predictor.domain.FootballMatch;
 import com.example.predictor.domain.GroupRound;
+import com.example.predictor.domain.MatchStatus;
 import com.example.predictor.repository.GroupRoundRepository;
 import com.example.predictor.repository.RoundMatchRepository;
 import java.time.Instant;
@@ -25,10 +26,31 @@ public class AutoRounds {
 
     private final GroupRoundRepository rounds;
     private final RoundMatchRepository selection;
+    private final RoundMatches roundMatches;
 
-    public AutoRounds(GroupRoundRepository rounds, RoundMatchRepository selection) {
+    public AutoRounds(GroupRoundRepository rounds, RoundMatchRepository selection,
+                      RoundMatches roundMatches) {
         this.rounds = rounds;
         this.selection = selection;
+        this.roundMatches = roundMatches;
+    }
+
+    /**
+     * Тур уже идёт: хотя бы один его матч начался.
+     *
+     * С этой минуты состав тура не меняется. Дописать матч в идущий тур нельзя: у одних
+     * прогноз на него будет, у других его не было и быть не могло, и сравнивать такие
+     * прогнозы нечестно. Новые матчи уходят в следующий тур.
+     */
+    public boolean started(Long groupId, LocalDate roundKey, Instant now) {
+        for (FootballMatch m : roundMatches.forRound(groupId, roundKey)) {
+            if (!m.getKickoffAt().isAfter(now)
+                    || m.getStatus() == MatchStatus.LIVE
+                    || m.getStatus() == MatchStatus.FINISHED) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Пометка источника для тура турнира: «CL:5». Без номера тура — по стадии или дате. */
@@ -86,6 +108,11 @@ public class AutoRounds {
                 : rounds.findByGroupIdAndSourceKeyStartingWithOrderByRoundKeyAsc(groupId, prefix)) {
             long apart = Math.abs(ChronoUnit.DAYS.between(round.getRoundKey(), anchor));
             if (apart > days) {
+                continue;
+            }
+            // Идущий тур соседним не считаем: его состав уже закрыт, и матчи следующих
+            // дней должны завести новый тур, а не подсесть к начатому.
+            if (started(groupId, round.getRoundKey(), now)) {
                 continue;
             }
             int count = selection.findByGroupIdAndRoundWeek(groupId, round.getRoundKey()).size();

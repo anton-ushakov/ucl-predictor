@@ -214,6 +214,11 @@ public class TopMatchesService {
             if (bundle.available() < minMatches) {
                 alerts.tooFew(group, round.getRoundKey(), bundle.available(), minMatches, now);
             }
+            // Тур уже идёт — состав закрыт. Источник иногда отдаёт матч, которого раньше
+            // не было, и раньше он молча дописывался в тур с уже сыгранными матчами: у
+            // одних прогноз на него есть, у других его не было и быть не могло. Теперь
+            // матч остаётся в стороне, а владелец решает сам.
+            boolean closed = autoRounds.started(group.getId(), round.getRoundKey(), now);
             for (Pick pick : bundle.picks(minMatches)) {
                 FootballMatch m = pick.match();
                 if (selection.findByGroupIdAndMatchId(group.getId(), m.getId()).isPresent()) {
@@ -222,6 +227,11 @@ public class TopMatchesService {
                 Instant lockAt = rulesService.rulesFor(group, round.getRoundKey())
                         .lockAt(m.getKickoffAt());
                 if (RevealPolicy.locked(now, lockAt, m.getStatus())) {
+                    continue;
+                }
+                if (closed) {
+                    alerts.notAdded(group, round.getRoundKey(), m.getId(),
+                            m.getHomeTeam() + " — " + m.getAwayTeam(), now);
                     continue;
                 }
                 selection.save(new RoundMatch(group.getId(), round.getRoundKey(), m.getId(),

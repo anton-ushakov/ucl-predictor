@@ -11,6 +11,7 @@
 #   ./sql.sh --tur                    — состав ближайших туров: матчи, туры чемпионатов
 #   ./sql.sh --prognozy               — кто что загадал в ближайших турах
 #   ./sql.sh --vstrechi               — личные встречи: сколько их прислал источник
+#   ./sql.sh --ochki                  — сыгранные матчи идущих туров: чей прогноз сколько дал
 #
 # Зачем скрипт: порт базы наружу не открыт — её видит только приложение, —
 # поэтому pgAdmin с ноутбука подключается не к ней, а к своей, местной. Старые
@@ -136,6 +137,29 @@ JOIN matches m ON m.id = h.match_id
 WHERE m.kickoff_at >= now() - interval $$2 days$$
 ORDER BY m.kickoff_at;'
 
+# Кто сколько набрал на уже сыгранных матчах тура, который ещё идёт. Итогов у такого тура
+# нет — они подводятся, когда сыграны все матчи, — поэтому баллы считаем прямо здесь:
+# точный счёт 3, угаданный исход 1. Берём счёт основного времени: в чемпионатах другого и
+# не бывает, а туры с добавочным временем видно по ./sql.sh --pravila.
+OCHKI='SELECT to_char(m.kickoff_at AT TIME ZONE $$Europe/Warsaw$$, $$DD.MM HH24:MI$$) AS "матч сыгран",
+       m.home_team || $$ - $$ || m.away_team AS "матч",
+       m.home_score || $$:$$ || m.away_score AS "счёт",
+       u.username AS "кто",
+       p.home_goals || $$:$$ || p.away_goals AS "прогноз",
+       CASE WHEN p.home_goals = m.home_score AND p.away_goals = m.away_score THEN 3
+            WHEN sign(p.home_goals - p.away_goals)
+                 = sign(m.home_score - m.away_score) THEN 1
+            ELSE 0 END AS "баллы"
+FROM predictions p
+JOIN matches m ON m.id = p.match_id
+JOIN app_users u ON u.id = p.user_id
+LEFT JOIN round_matches rm ON rm.match_id = p.match_id AND rm.group_id = p.group_id
+WHERE m.status = $$FINISHED$$
+  AND m.home_score IS NOT NULL
+  AND m.kickoff_at >= now() - interval $$4 days$$
+  AND coalesce(rm.cancelled, false) = false
+ORDER BY m.kickoff_at, 6 DESC, u.username;'
+
 QUERY2=""
 case "$1" in
     --itogi)   QUERY="$ITOGI" ;;
@@ -144,6 +168,7 @@ case "$1" in
     --tur)     QUERY="$TUR" ;;
     --prognozy) QUERY="$PROGNOZY" ;;
     --vstrechi) QUERY="$VSTRECHI" ;;
+    --ochki) QUERY="$OCHKI" ;;
     --pravila) QUERY="$PRAVILA"; QUERY2="$SEYCHAS" ;;
     "")        QUERY="" ;;
     *)         QUERY="$1" ;;

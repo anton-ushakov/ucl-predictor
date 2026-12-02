@@ -54,6 +54,18 @@ public class AppUsersController {
         return users.approve(me, userId);
     }
 
+    /**
+     * Сбросить вход: PIN-код или пароль, смотря как устроен вход в приложении. Право
+     * владельца приложения: сброшенный вход открывает чужую учётную запись целиком.
+     */
+    @PostMapping("/{userId}/reset-login")
+    public AppUsersService.ResetDto resetLogin(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("userId") Long userId) {
+        AppUser me = auth.authenticate(authorization);
+        return users.resetLogin(me, userId);
+    }
+
     @DeleteMapping("/{userId}")
     public void reject(
             @RequestHeader(value = "Authorization", required = false) String authorization,

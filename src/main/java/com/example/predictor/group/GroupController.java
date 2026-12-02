@@ -9,7 +9,6 @@ import com.example.predictor.domain.SubmissionMode;
 import com.example.predictor.scoring.Scoring;
 import com.example.predictor.group.GroupService.GroupDetailDto;
 import com.example.predictor.group.GroupService.GroupDto;
-import com.example.predictor.group.GroupService.ResetPasswordDto;
 import com.example.predictor.group.GroupService.SettingsDto;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -192,16 +191,6 @@ public class GroupController {
                            @Valid @RequestBody RenameRequest request) {
         AppUser user = auth.authenticate(authorization);
         return groups.rename(user, groupId, request.name());
-    }
-
-    /** Сброс пароля участнику (только владелец). Временный пароль показывается один раз. */
-    @PostMapping("/{groupId}/members/{userId}/reset-password")
-    public ResetPasswordDto resetMemberPassword(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable("groupId") Long groupId,
-            @PathVariable("userId") Long userId) {
-        AppUser user = auth.authenticate(authorization);
-        return groups.resetMemberPassword(user, groupId, userId);
     }
 
     @PostMapping("/{groupId}/invite-code")

@@ -1,11 +1,17 @@
 package com.example.predictor.admin;
 
+import com.example.predictor.auth.AuthService;
 import com.example.predictor.common.AdminAccess;
+import com.example.predictor.common.AuthModeConfig;
 import com.example.predictor.domain.AppUser;
+import com.example.predictor.domain.PasswordReset;
+import com.example.predictor.domain.PinReset;
 import com.example.predictor.repository.AppUserRepository;
 import com.example.predictor.repository.AuthTokenRepository;
 import com.example.predictor.repository.DeviceTokenRepository;
 import com.example.predictor.repository.GroupMemberRepository;
+import com.example.predictor.repository.PasswordResetRepository;
+import com.example.predictor.repository.PinResetRepository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -37,19 +43,66 @@ public class AppUsersService {
     public record UsersView(List<UserDto> users, int blocked, int waiting, String note) {
     }
 
+    /** Что сказать после сброса входа: временный пароль, если он был выдан. */
+    public record ResetDto(Long userId, String username, String temporaryPassword, String note) {
+    }
+
     private final AdminAccess admins;
     private final AppUserRepository users;
     private final AuthTokenRepository tokens;
     private final DeviceTokenRepository devices;
     private final GroupMemberRepository members;
+    private final AuthService auth;
+    private final AuthModeConfig authMode;
+    private final PinResetRepository pinResets;
+    private final PasswordResetRepository passwordResets;
 
     public AppUsersService(AdminAccess admins, AppUserRepository users, AuthTokenRepository tokens,
-                           DeviceTokenRepository devices, GroupMemberRepository members) {
+                           DeviceTokenRepository devices, GroupMemberRepository members,
+                           AuthService auth, AuthModeConfig authMode,
+                           PinResetRepository pinResets, PasswordResetRepository passwordResets) {
         this.admins = admins;
         this.users = users;
         this.tokens = tokens;
         this.devices = devices;
         this.members = members;
+        this.auth = auth;
+        this.authMode = authMode;
+        this.pinResets = pinResets;
+        this.passwordResets = passwordResets;
+    }
+
+    /**
+     * Сбросить человеку вход: PIN-код или пароль, смотря как устроен вход в приложении.
+     *
+     * Это право владельца приложения, а не владельца группы: сброшенный вход открывает
+     * чужую учётную запись целиком, а группа — всего лишь компания друзей внутри неё, и
+     * собирать её может кто угодно. Все входы человека отзываются, и остаётся запись о
+     * том, кто и когда это сделал: незаметно такое не проходит.
+     */
+    @Transactional
+    public ResetDto resetLogin(AppUser me, Long userId) {
+        admins.require(me);
+        if (me.getId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Свой вход меняйте в настройках приложения");
+        }
+        AppUser user = users.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Такого участника нет"));
+        Instant now = Instant.now();
+        if (authMode.passwordsEnabled()) {
+            String temporary = auth.resetPassword(userId);
+            passwordResets.save(new PasswordReset(userId, null, me.getId(), now));
+            return new ResetDto(userId, user.getUsername(), temporary,
+                    "Передайте пароль лично. Все входы отозваны, при первом входе "
+                            + "приложение попросит задать свой пароль.");
+        }
+        auth.resetPin(userId);
+        pinResets.save(new PinReset(userId, null, me.getId(), now));
+        return new ResetDto(userId, user.getUsername(), null,
+                "PIN-код сброшен. Все входы отозваны, новый PIN человек придумает "
+                        + "при следующем входе.");
     }
 
     @Transactional(readOnly = true)

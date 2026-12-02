@@ -4,7 +4,7 @@ import jakarta.persistence.*;
 
 import java.time.Instant;
 
-/** Запись о том, что владелец группы сбросил участнику PIN-код. Чтобы это не прошло незаметно. */
+/** Запись о том, что владельцу учётной записи сбросили PIN-код. Чтобы это не прошло незаметно. */
 @Entity
 @Table(name = "pin_resets")
 public class PinReset {
@@ -16,7 +16,8 @@ public class PinReset {
     @Column(name = "user_id", nullable = false, updatable = false)
     private Long userId;
 
-    @Column(name = "group_id", nullable = false, updatable = false)
+    /** Группа, в которой это случилось. Пусто — сбросил владелец приложения, вне групп. */
+    @Column(name = "group_id", updatable = false)
     private Long groupId;
 
     @Column(name = "reset_by", nullable = false, updatable = false)

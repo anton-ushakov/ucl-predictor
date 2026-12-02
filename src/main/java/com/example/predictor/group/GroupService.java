@@ -1,10 +1,7 @@
 package com.example.predictor.group;
 
-import com.example.predictor.auth.AuthService;
 import com.example.predictor.common.AuthModeConfig;
 import com.example.predictor.domain.AppUser;
-import com.example.predictor.domain.PasswordReset;
-import com.example.predictor.repository.PasswordResetRepository;
 import java.time.Instant;
 import com.example.predictor.domain.FriendGroup;
 import com.example.predictor.domain.GroupMember;
@@ -73,9 +70,6 @@ public class GroupService {
      * Временный пароль, выданный участнику владельцем группы. Пароль показывается один раз:
      * передайте его участнику лично, при первом входе приложение попросит задать свой.
      */
-    public record ResetPasswordDto(Long userId, String username, String temporaryPassword, String message) {
-    }
-
     public record OptionDto(String code, String description) {
     }
 
@@ -99,15 +93,12 @@ public class GroupService {
     private final AppUserRepository users;
     private final GroupAccess access;
     private final AuthModeConfig authMode;
-    private final AuthService auth;
-    private final PasswordResetRepository passwordResets;
     private final com.example.predictor.round.LeaderService leaderService;
     private final com.example.predictor.chat.ChatService chat;
     private final com.example.predictor.repository.GroupPollRepository polls;
 
     public GroupService(FriendGroupRepository groups, GroupMemberRepository members,
                         AppUserRepository users, GroupAccess access, AuthModeConfig authMode,
-                        AuthService auth, PasswordResetRepository passwordResets,
                         com.example.predictor.round.LeaderService leaderService,
                         com.example.predictor.chat.ChatService chat,
                         com.example.predictor.repository.GroupPollRepository polls) {
@@ -115,8 +106,6 @@ public class GroupService {
         this.polls = polls;
         this.leaderService = leaderService;
         this.authMode = authMode;
-        this.auth = auth;
-        this.passwordResets = passwordResets;
         this.groups = groups;
         this.members = members;
         this.users = users;
@@ -359,29 +348,6 @@ public class GroupService {
         return new GroupDto(group.getId(), group.getName(), visibleInviteCode(group),
                 (int) members.countInGroup(group.getId()), GroupRole.OWNER,
                 group.getId().equals(current.getPrimaryGroupId()));
-    }
-
-    /**
-     * Владелец группы сбрасывает пароль участнику, который его забыл и не может войти.
-     * Чужие прогнозы это не открывает и не меняет: изменить сохранённый прогноз не может никто.
-     * Но временный пароль даёт вход в учётную запись участника, поэтому передавайте его лично,
-     * а участник пусть сразу задаст свой пароль.
-     */
-    @Transactional
-    public ResetPasswordDto resetMemberPassword(AppUser current, Long groupId, Long userId) {
-        access.requireOwner(current, groupId);
-        if (userId.equals(current.getId())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Свой пароль меняйте в настройках: для этого нужен текущий пароль или код восстановления");
-        }
-        GroupMember member = members.findMembership(groupId, userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                        "В этой группе нет такого участника"));
-        String temporary = auth.resetPassword(userId);
-        passwordResets.save(new PasswordReset(userId, groupId, current.getId(), Instant.now()));
-        return new ResetPasswordDto(userId, member.getUser().getUsername(), temporary,
-                "Передайте пароль участнику лично. Все его входы отозваны, при первом входе "
-                        + "приложение попросит задать свой пароль.");
     }
 
     @Transactional

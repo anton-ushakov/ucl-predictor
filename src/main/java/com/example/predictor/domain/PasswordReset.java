@@ -4,7 +4,7 @@ import jakarta.persistence.*;
 
 import java.time.Instant;
 
-/** Запись о том, что владелец группы сбросил пароль участнику. Нужна, чтобы это не прошло незаметно. */
+/** Запись о том, что участнику сбросили пароль. Нужна, чтобы это не прошло незаметно. */
 @Entity
 @Table(name = "password_resets")
 public class PasswordReset {
@@ -16,7 +16,8 @@ public class PasswordReset {
     @Column(name = "user_id", nullable = false, updatable = false)
     private Long userId;
 
-    @Column(name = "group_id", nullable = false, updatable = false)
+    /** Группа, в которой это случилось. Пусто — сбросил владелец приложения, вне групп. */
+    @Column(name = "group_id", updatable = false)
     private Long groupId;
 
     @Column(name = "reset_by", nullable = false, updatable = false)

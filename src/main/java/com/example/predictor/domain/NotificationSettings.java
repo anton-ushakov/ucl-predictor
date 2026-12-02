@@ -60,6 +60,8 @@ public class NotificationSettings {
             case ROUND_SETUP -> true;
             // заявку на справочник некому разобрать, кроме владельца приложения
             case TEAM_CATALOG, ACCOUNT_REQUEST -> true;
+            // поломки сервера и падения приложения: о них иначе узнаёшь от друзей
+            case APP_HEALTH -> true;
         };
     }
 

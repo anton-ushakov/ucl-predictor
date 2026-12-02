@@ -12,6 +12,7 @@
 #   ./sql.sh --prognozy               — кто что загадал в ближайших турах
 #   ./sql.sh --vstrechi               — личные встречи: сколько их прислал источник
 #   ./sql.sh --ochki                  — сыгранные матчи идущих туров: чей прогноз сколько дал
+#   ./sql.sh --oshibki                — падения приложения на телефонах
 #
 # Зачем скрипт: порт базы наружу не открыт — её видит только приложение, —
 # поэтому pgAdmin с ноутбука подключается не к ней, а к своей, местной. Старые
@@ -162,6 +163,19 @@ WHERE m.status = $$FINISHED$$
   AND coalesce(rm.cancelled, false) = false
 ORDER BY m.kickoff_at, 6 DESC, u.username;'
 
+# Падения приложения, свежие сверху. Стектрейс длинный, поэтому показываем первые строки:
+# по ним обычно всё понятно, а целиком его видно запросом по номеру отчёта.
+OSHIBKI='SELECT e.id AS "№",
+       to_char(e.created_at AT TIME ZONE $$Europe/Moscow$$, $$DD.MM HH24:MI$$) AS "прислан",
+       coalesce(u.username, $$-$$) AS "кто",
+       coalesce(e.version_name, $$?$$) AS "версия",
+       coalesce(e.device, $$?$$) || $$ / $$ || coalesce(e.android, $$?$$) AS "телефон",
+       left(e.message, 90) AS "ошибка"
+FROM app_errors e
+LEFT JOIN app_users u ON u.id = e.user_id
+ORDER BY e.created_at DESC
+LIMIT 30;'
+
 QUERY2=""
 case "$1" in
     --itogi)   QUERY="$ITOGI" ;;
@@ -171,6 +185,7 @@ case "$1" in
     --prognozy) QUERY="$PROGNOZY" ;;
     --vstrechi) QUERY="$VSTRECHI" ;;
     --ochki) QUERY="$OCHKI" ;;
+    --oshibki) QUERY="$OSHIBKI" ;;
     --pravila) QUERY="$PRAVILA"; QUERY2="$SEYCHAS" ;;
     "")        QUERY="" ;;
     *)         QUERY="$1" ;;

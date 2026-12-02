@@ -28,6 +28,7 @@ public class ScheduledTasks {
     private final ApiFootballSyncService apiFootball;
     private final com.example.predictor.round.RoundRecountService recount;
     private final com.example.predictor.round.TopMatchesService topMatches;
+    private final FeedWatchdog watchdog;
 
     public ScheduledTasks(FootballDataClient client, MatchSyncService sync, RoundFinalizer finalizer,
                           NotificationGenerator notifications,
@@ -35,7 +36,9 @@ public class ScheduledTasks {
                           ApiFootballSyncService apiFootball,
                           ExtraDataSyncService extra,
                           com.example.predictor.round.RoundRecountService recount,
-                          com.example.predictor.round.TopMatchesService topMatches) {
+                          com.example.predictor.round.TopMatchesService topMatches,
+                          FeedWatchdog watchdog) {
+        this.watchdog = watchdog;
         this.topMatches = topMatches;
         this.recount = recount;
         this.extra = extra;
@@ -106,6 +109,20 @@ public class ScheduledTasks {
         }
     }
 
+    /**
+     * Сторож свежести: не перестали ли приходить данные. Отдельной задачей, потому что
+     * проверять нужно и тогда, когда обновление не запускается вовсе — например, если
+     * токен источника пропал и каждый заход заканчивается на первой же проверке.
+     */
+    @Scheduled(initialDelayString = "PT5M", fixedDelayString = "PT30M")
+    public void watch() {
+        try {
+            watchdog.check(java.time.Instant.now());
+        } catch (RuntimeException e) {
+            log.warn("Сторож свежести данных споткнулся: {}", e.getMessage());
+        }
+    }
+
     @Scheduled(initialDelayString = "PT20S", fixedDelayString = "${app.football-data.sync-interval:PT30M}")
     public void run() {
         if (client.isConfigured()) {
@@ -113,6 +130,8 @@ public class ScheduledTasks {
                 MatchSyncService.Result r = sync.sync();
                 log.info("Матчи обновлены: турниров {}, получено {}, создано {}, обновлено {}, пропущено {}",
                         r.competitions(), r.fetched(), r.created(), r.updated(), r.skipped());
+                // отметка сторожу: обновление дошло до конца, а не упало по дороге
+                watchdog.ok(FeedWatchdog.MATCHES, java.time.Instant.now());
                 recountChanged(r);
             } catch (RuntimeException e) {
                 log.warn("Не удалось обновить матчи из football-data.org: {}", e.getMessage());

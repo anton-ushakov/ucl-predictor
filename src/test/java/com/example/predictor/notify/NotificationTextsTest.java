@@ -19,6 +19,14 @@ class NotificationTextsTest {
     }
 
     @Test
+    void lockEarlyTellsHowManyAndUntilWhen() {
+        // за три часа важно и сколько осталось, и до каких пор: «4 из 10 до 23:00»
+        String body = NotificationTexts.lockEarly("Шаурма-лига", 4, 10, "23:00").body();
+        assertTrue(body.contains("4 матча из 10"), body);
+        assertTrue(body.contains("23:00"), body);
+    }
+
+    @Test
     void matchFinishedShowsScoreAndPoints() {
         Text t = NotificationTexts.matchFinished("Шаурма-лига", "Реал", "Ювентус", 2, 1, "2:1", 3);
         assertEquals("Реал 2:1 Ювентус", t.title());

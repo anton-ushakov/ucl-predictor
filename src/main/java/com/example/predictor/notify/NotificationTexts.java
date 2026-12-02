@@ -26,6 +26,19 @@ public final class NotificationTexts {
     }
 
     /**
+     * Раннее предупреждение: до закрытия приёма ещё есть время, но меньше трёх часов.
+     *
+     * Здесь важно и число незагаданных матчей, и время закрытия: «осталось 4 из 10,
+     * закрывается в 23:00» сразу говорит, сколько работы и до каких пор.
+     */
+    public static Text lockEarly(String groupName, int matchesLeft, int total, String closesAt) {
+        return new Text(
+                "Скоро закрывается приём прогнозов",
+                groupName + ": не загадано " + matchesLeft + " " + matchWord(matchesLeft)
+                        + " из " + total + ", приём закрывается в " + closesAt + ".");
+    }
+
+    /**
      * Итог матча. prediction: ваш прогноз вида «2:0», null — прогноза не было.
      * points: сколько баллов принёс матч.
      */

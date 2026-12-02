@@ -349,6 +349,21 @@ public class AuthService {
     }
 
     /**
+     * То же, но без отказа: null, если входа нет или он уже недействителен.
+     *
+     * Нужно там, где запрос полезен и от неизвестного телефона, — например, отчёт о
+     * падении: упасть приложение может и до входа, и знать о таком падении тем более нужно.
+     */
+    @Transactional(readOnly = true)
+    public AppUser authenticateOrNull(String authorizationHeader) {
+        try {
+            return authenticate(authorizationHeader);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
      * Впускаем сразу или заводим заявку.
      *
      * Заявка нужна, когда у приложения есть хозяин: кто попало заводить себе учётную запись

@@ -53,8 +53,16 @@ public class NotificationGenerator {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationGenerator.class);
 
-    /** За сколько до закрытия приёма предупреждаем. */
+    /** За сколько до закрытия приёма предупреждаем в последний раз. */
     static final Duration LOCK_WARNING = Duration.ofHours(1);
+
+    /**
+     * Раннее предупреждение: за три часа. Часа мало — человек в это время на работе, за
+     * рулём или на тренировке, и матч, начавшийся раньше, чем он сел за прогноз, пропадает
+     * безвозвратно. Три часа дают успеть, а два предупреждения вместо одного — не спам:
+     * второе приходит, только если он так и не загадал.
+     */
+    static final Duration LOCK_EARLY = Duration.ofHours(3);
 
     /** Насколько старые события ещё интересны. */
     private static final Duration FRESH = Duration.ofHours(24);
@@ -113,6 +121,7 @@ public class NotificationGenerator {
             Map<Long, NotificationSettings> wants = settingsOf(memberList);
             try {
                 lockSoon(group, memberList, wants, now, created);
+                lockEarly(group, memberList, wants, now, created);
                 matchResults(group, memberList, wants, now, created);
                 daySummaries(group, memberList, wants, now, created);
                 roundSummaries(group, memberList, wants, now, created);
@@ -135,12 +144,34 @@ public class NotificationGenerator {
     // ------------------------------------------------------------------ час до закрытия
 
     private void lockSoon(FriendGroup group, List<GroupMember> memberList,
-                          Map<Long, NotificationSettings> wants, Instant now, List<Notification> out) {
+                          Map<Long, NotificationSettings> wants, Instant now,
+                          List<Notification> out) {
+        lockWarning(group, memberList, wants, now, out, Duration.ZERO, LOCK_WARNING, "LOCK");
+    }
+
+    /**
+     * Раннее предупреждение: матчи, приём на которые закроется через один-три часа.
+     *
+     * Окно начинается через час нарочно: иначе при первом же запуске человеку прилетели бы
+     * оба предупреждения разом. Пометка у него своя, поэтому позже придёт и часовое — но
+     * только тому, кто так и не загадал.
+     */
+    private void lockEarly(FriendGroup group, List<GroupMember> memberList,
+                           Map<Long, NotificationSettings> wants, Instant now,
+                           List<Notification> out) {
+        lockWarning(group, memberList, wants, now, out, LOCK_WARNING, LOCK_EARLY, "LOCK3");
+    }
+
+    private void lockWarning(FriendGroup group, List<GroupMember> memberList,
+                             Map<Long, NotificationSettings> wants, Instant now,
+                             List<Notification> out, Duration after, Duration before,
+                             String keyPrefix) {
         LocalDate from = time.currentWeek();
         LocalDate to = time.lastRoundKey();
-        Instant until = now.plus(LOCK_WARNING);
+        Instant since = now.plus(after);
+        Instant until = now.plus(before);
 
-        // матчи, приём на которые закроется в ближайший час
+        // матчи, приём на которые закроется в этом окне
         List<FootballMatch> soon = new ArrayList<>();
         Instant earliestLock = null;
         // матч принадлежит туру, а не неделе: в неделе туров может быть несколько
@@ -151,7 +182,7 @@ public class NotificationGenerator {
             }
             LocalDate roundKey = keys.getOrDefault(m.getId(), m.getRoundWeek());
             Instant lockAt = rulesService.rulesFor(group, roundKey).lockAt(m.getKickoffAt());
-            if (lockAt.isAfter(now) && !lockAt.isAfter(until)) {
+            if (lockAt.isAfter(since) && !lockAt.isAfter(until)) {
                 soon.add(m);
                 if (earliestLock == null || lockAt.isBefore(earliestLock)) {
                     earliestLock = lockAt;
@@ -173,7 +204,7 @@ public class NotificationGenerator {
             }
         }
 
-        String key = "LOCK:" + group.getId() + ":" + earliestLock.getEpochSecond();
+        String key = keyPrefix + ":" + group.getId() + ":" + earliestLock.getEpochSecond();
         for (GroupMember gm : memberList) {
             Long userId = gm.getUser().getId();
             if (!wanted(wants, userId, NotificationType.LOCK_SOON)) {
@@ -184,7 +215,11 @@ public class NotificationGenerator {
             if (left == 0) {
                 continue; // всё уже сохранено, тревожить незачем
             }
-            Text text = NotificationTexts.lockSoon(group.getName(), left);
+            int total = soon.size();
+            Text text = "LOCK".equals(keyPrefix)
+                    ? NotificationTexts.lockSoon(group.getName(), left)
+                    : NotificationTexts.lockEarly(group.getName(), left, total,
+                            time.format(earliestLock));
             out.add(new Notification(userId, group.getId(), NotificationType.LOCK_SOON, key,
                     text.title(), text.body(),
                     keys.getOrDefault(soon.get(0).getId(), soon.get(0).getRoundWeek()), now));

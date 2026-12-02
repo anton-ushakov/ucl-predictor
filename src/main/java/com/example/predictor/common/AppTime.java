@@ -45,4 +45,10 @@ public class AppTime {
     public java.time.LocalDate lastRoundKey() {
         return lastPredictableWeek().plusDays(6);
     }
+
+    /** Время в поясе приложения, как его пишут в оповещениях: «23:00». */
+    public String format(Instant instant) {
+        return java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                .format(instant.atZone(zone));
+    }
 }

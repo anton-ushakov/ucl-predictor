@@ -151,4 +151,7 @@ public interface MatchRepository extends JpaRepository<FootballMatch, Long> {
             + "where m.competition.id = :competitionId and m.homeScore is not null "
             + "and m.status = com.example.predictor.domain.MatchStatus.FINISHED")
     long countFinishedOf(@Param("competitionId") Long competitionId);
+
+    /** Сколько матчей начинается в этот промежуток: сторожу — чтобы молчать в пустые дни. */
+    long countByKickoffAtBetween(java.time.Instant from, java.time.Instant to);
 }

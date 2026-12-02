@@ -602,7 +602,54 @@ public class RoundService {
                 ms.isOwner(),
                 roundCancelled,
                 outOfCompetition.contains(me), canChooseCompetition, outOfNames,
-                proxyMembers(memberList, me, countingMatches, cancelledMatches, byMatch, rules, now));
+                proxyMembers(memberList, me, countingMatches, cancelledMatches, byMatch, rules, now),
+                ms.isOwner() ? whoSubmitted(memberList, countingMatches, byMatch, rules, now, true)
+                        : List.of(),
+                ms.isOwner() ? whoSubmitted(memberList, countingMatches, byMatch, rules, now, false)
+                        : List.of());
+    }
+
+    /**
+     * Кто в туре уже сдал прогноз — только имена.
+     *
+     * Владельцу это видно до собственного прогноза: ему собирать тур и напоминать
+     * забывшим, а по именам чужой прогноз не узнать. Сами прогнозы остаются закрытыми по
+     * общему правилу группы, в том числе для него.
+     *
+     * @param done true — у кого загадывать больше нечего; false — кто начал, но ход ещё есть
+     */
+    private List<String> whoSubmitted(List<GroupMember> memberList,
+                                      List<FootballMatch> countingMatches,
+                                      Map<Long, List<Prediction>> byMatch, Rules rules,
+                                      Instant now, boolean done) {
+        Set<Long> openNow = new HashSet<>();
+        Map<Long, Set<Long>> byUser = new HashMap<>();
+        for (FootballMatch m : countingMatches) {
+            if (!RevealPolicy.locked(now, rules.lockAt(m.getKickoffAt()), m.getStatus())) {
+                openNow.add(m.getId());
+            }
+            for (Prediction p : byMatch.getOrDefault(m.getId(), List.of())) {
+                byUser.computeIfAbsent(p.getUser().getId(), k -> new HashSet<>()).add(m.getId());
+            }
+        }
+        List<String> names = new ArrayList<>();
+        for (GroupMember gm : memberList) {
+            Set<Long> his = byUser.get(gm.getUser().getId());
+            if (his == null || his.isEmpty()) {
+                continue;
+            }
+            boolean hasMove = false;
+            for (Long id : openNow) {
+                if (!his.contains(id)) {
+                    hasMove = true;
+                    break;
+                }
+            }
+            if (hasMove != done) {
+                names.add(UserLabel.of(gm.getUser()).username());
+            }
+        }
+        return names;
     }
 
     private List<StandingRow> provisional(List<FootballMatch> weekMatches, List<GroupMember> memberList,

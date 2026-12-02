@@ -123,15 +123,17 @@ LEFT JOIN round_matches rm ON rm.match_id = p.match_id AND rm.group_id = p.group
 WHERE m.kickoff_at >= now() - interval $$7 days$$
 ORDER BY rm.round_week NULLS FIRST, m.kickoff_at, u.username;'
 
+# Время всюду московское: в нём живут и сервер (app.timezone), и приложение, так что
+# числа в терминале совпадают с тем, что видно на экране тура.
 # Личные встречи, какие прислал источник: сколько их у каждого матча и когда спросили.
 # Мы просим десять последних; меньше — значит, больше у источника нет.
 VSTRECHI='SELECT m.home_team || $$ - $$ || m.away_team AS "матч",
-       to_char(m.kickoff_at AT TIME ZONE $$Europe/Warsaw$$, $$DD.MM HH24:MI$$) AS "начало",
+       to_char(m.kickoff_at AT TIME ZONE $$Europe/Moscow$$, $$DD.MM HH24:MI$$) AS "начало",
        h.total AS "встреч",
        h.home_wins AS "побед первой", h.draws AS "ничьих", h.away_wins AS "побед второй",
        h.total_goals AS "голов всего",
        round(h.total_goals::numeric / nullif(h.total, 0), 1) AS "в среднем",
-       to_char(h.updated_at AT TIME ZONE $$Europe/Warsaw$$, $$DD.MM HH24:MI$$) AS "спросили"
+       to_char(h.updated_at AT TIME ZONE $$Europe/Moscow$$, $$DD.MM HH24:MI$$) AS "спросили"
 FROM match_head2head h
 JOIN matches m ON m.id = h.match_id
 WHERE m.kickoff_at >= now() - interval $$2 days$$
@@ -141,7 +143,7 @@ ORDER BY m.kickoff_at;'
 # нет — они подводятся, когда сыграны все матчи, — поэтому баллы считаем прямо здесь:
 # точный счёт 3, угаданный исход 1. Берём счёт основного времени: в чемпионатах другого и
 # не бывает, а туры с добавочным временем видно по ./sql.sh --pravila.
-OCHKI='SELECT to_char(m.kickoff_at AT TIME ZONE $$Europe/Warsaw$$, $$DD.MM HH24:MI$$) AS "матч сыгран",
+OCHKI='SELECT to_char(m.kickoff_at AT TIME ZONE $$Europe/Moscow$$, $$DD.MM HH24:MI$$) AS "матч сыгран",
        m.home_team || $$ - $$ || m.away_team AS "матч",
        m.home_score || $$:$$ || m.away_score AS "счёт",
        u.username AS "кто",

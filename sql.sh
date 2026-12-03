@@ -103,7 +103,9 @@ ORDER BY c.short_name;'
 TUR='SELECT rm.round_week AS "тур группы", g.name AS "группа", c.short_name AS "турнир",
        m.matchday AS "тур турнира",
        m.home_team || $$ - $$ || m.away_team AS "матч",
-       to_char(m.kickoff_at, $$DD.MM HH24:MI$$) AS "начало", m.status AS "статус"
+       to_char(m.kickoff_at AT TIME ZONE $$Europe/Moscow$$, $$DD.MM HH24:MI$$) AS "начало",
+       m.status AS "статус",
+       CASE WHEN rm.cancelled THEN $$аннулирован$$ ELSE $$$$ END AS "отметка"
 FROM round_matches rm
 JOIN matches m ON m.id = rm.match_id
 JOIN friend_groups g ON g.id = rm.group_id

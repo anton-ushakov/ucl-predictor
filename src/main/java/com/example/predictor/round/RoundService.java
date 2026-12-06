@@ -530,6 +530,18 @@ public class RoundService {
 
         boolean friendly = groupRounds.findByGroupIdAndRoundKey(groupId, week)
                 .map(com.example.predictor.domain.GroupRound::isFriendly).orElse(false);
+        if (friendly) {
+            // В товарищеском туре победитель есть, а проигравшего нет: шаурму никто не
+            // покупает, и последнее место не должно выглядеть долгом.
+            List<StandingRow> plain = new ArrayList<>(standings.size());
+            for (StandingRow r : standings) {
+                plain.add(new StandingRow(r.userId(), r.username(), r.badge(), r.place(), r.points(),
+                        r.livePoints(), r.exactScores(), r.outcomeHits(), r.goalDiffHits(),
+                        r.goalError(), r.winner(), false, r.leader(), r.lastWinner(), r.tiebreak(),
+                        r.outOfCompetition()));
+            }
+            standings = plain;
+        }
 
         // в товарищеском туре победитель есть, а шаурмы нет: списки «кто кормит» пусты
         List<String> buyers = new ArrayList<>();

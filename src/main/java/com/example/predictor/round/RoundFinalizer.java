@@ -286,19 +286,20 @@ public class RoundFinalizer {
                 participants, finished, guesses, rules.tiebreakers(), rules.scoring(),
                 jokerService.forRound(groupId, week), outOfCompetition);
 
+        // Товарищеский тур: победитель есть, а проигравшего нет — шаурму никто не покупает,
+        // поэтому последнее место не помечаем ни в итогах, ни в счётчике «шаурмы куплено».
+        boolean friendly = groupRounds.findByGroupIdAndRoundKey(groupId, week)
+                .map(com.example.predictor.domain.GroupRound::isFriendly)
+                .orElse(false);
         String tiebreakersCsv = Tiebreaker.toCsv(rules.tiebreakers());
         List<RoundResult> toSave = new ArrayList<>();
         for (StandingsCalculator.Row r : rows) {
             toSave.add(new RoundResult(groupId, week, r.userId(), r.points(), r.exactScores(),
                     r.outcomeHits(), r.goalDiffHits(), r.goalError(), r.submittedAt(), r.place(),
-                    r.winner(), r.loser(), tiebreakersCsv, rules.scoreBasis(), now));
+                    r.winner(), r.loser() && !friendly, tiebreakersCsv, rules.scoreBasis(), now));
         }
         results.saveAll(toSave);
-        // долговая книга: каждый проигравший должен шаурму каждому победителю.
-        // Товарищеский тур — исключение: победитель есть, а шаурмы нет.
-        boolean friendly = groupRounds.findByGroupIdAndRoundKey(groupId, week)
-                .map(com.example.predictor.domain.GroupRound::isFriendly)
-                .orElse(false);
+        // долговая книга: каждый проигравший должен шаурму каждому победителю
         if (!friendly) {
             debtService.record(groupId, week, toSave, now);
         }

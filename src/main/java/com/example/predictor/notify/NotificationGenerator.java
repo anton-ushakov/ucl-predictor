@@ -81,6 +81,8 @@ public class NotificationGenerator {
     private final com.example.predictor.repository.MatchRepository matchRepository;
     private final AppTime time;
 
+    private final com.example.predictor.repository.GroupRoundRepository groupRounds;
+
     public NotificationGenerator(FriendGroupRepository groups, GroupMemberRepository members,
                                  com.example.predictor.round.RoundMatches roundMatches,
                                  TeamNamesService teamNames,
@@ -89,7 +91,9 @@ public class NotificationGenerator {
                                  NotificationSettingsRepository settings, RulesService rulesService,
                                  com.example.predictor.push.PushSender push,
                                  com.example.predictor.repository.MatchRepository matchRepository,
-                                 AppTime time) {
+                                 AppTime time,
+                                 com.example.predictor.repository.GroupRoundRepository groupRounds) {
+        this.groupRounds = groupRounds;
         this.matchRepository = matchRepository;
         this.groups = groups;
         this.members = members;
@@ -393,6 +397,8 @@ public class NotificationGenerator {
                 }
             }
 
+            boolean friendly = groupRounds.findByGroupIdAndRoundKey(group.getId(), e.getKey())
+                    .map(com.example.predictor.domain.GroupRound::isFriendly).orElse(false);
             String key = "ROUND:" + group.getId() + ":" + e.getKey();
             for (GroupMember gm : memberList) {
                 Long userId = gm.getUser().getId();
@@ -401,9 +407,10 @@ public class NotificationGenerator {
                 }
                 RoundResult mine = byUser.get(userId);
                 Text text = mine == null
-                        ? NotificationTexts.roundSummaryForNonParticipant(group.getName(), winners, losers)
+                        ? NotificationTexts.roundSummaryForNonParticipant(group.getName(), winners, losers,
+                                friendly)
                         : NotificationTexts.roundSummary(group.getName(), mine.getPlace(),
-                                mine.getPoints(), winners, losers);
+                                mine.getPoints(), winners, losers, friendly);
                 out.add(new Notification(userId, group.getId(), NotificationType.SUMMARY, key,
                         text.title(), text.body(), e.getKey(), now));
             }

@@ -69,10 +69,18 @@ public final class NotificationTexts {
     /** Итоги тура: место, баллы и кто кому покупает шаурму. */
     public static Text roundSummary(String groupName, int myPlace, int myPoints,
                                     List<String> winners, List<String> losers) {
+        return roundSummary(groupName, myPlace, myPoints, winners, losers, false);
+    }
+
+    /** То же; в товарищеском туре называем победителя, а про шаурму молчим. */
+    public static Text roundSummary(String groupName, int myPlace, int myPoints,
+                                    List<String> winners, List<String> losers, boolean friendly) {
         String title = "Итоги тура подведены";
         StringBuilder body = new StringBuilder(groupName + ": вы на " + myPlace + " месте, "
                 + myPoints + " " + pointWord(myPoints) + ".");
-        if (!winners.isEmpty() && !losers.isEmpty()) {
+        if (friendly) {
+            body.append(friendlyWinners(winners));
+        } else if (!winners.isEmpty() && !losers.isEmpty()) {
             body.append(" Шаурму покупает ").append(String.join(", ", losers))
                     .append(" и угощает ").append(String.join(", ", winners)).append(".");
         } else {
@@ -84,13 +92,30 @@ public final class NotificationTexts {
     /** Итоги тура для того, кто в нём не участвовал. */
     public static Text roundSummaryForNonParticipant(String groupName, List<String> winners,
                                                      List<String> losers) {
+        return roundSummaryForNonParticipant(groupName, winners, losers, false);
+    }
+
+    /** То же с учётом товарищеского тура. */
+    public static Text roundSummaryForNonParticipant(String groupName, List<String> winners,
+                                                     List<String> losers, boolean friendly) {
         StringBuilder body = new StringBuilder(groupName + ": вы не делали прогнозов, поэтому в туре "
                 + "не участвовали.");
-        if (!winners.isEmpty() && !losers.isEmpty()) {
+        if (friendly) {
+            body.append(friendlyWinners(winners));
+        } else if (!winners.isEmpty() && !losers.isEmpty()) {
             body.append(" Шаурму покупает ").append(String.join(", ", losers))
                     .append(" и угощает ").append(String.join(", ", winners)).append(".");
         }
         return new Text("Итоги тура подведены", body.toString());
+    }
+
+    /** «Товарищеский тур выиграл Иньо.» — без шаурмы. */
+    private static String friendlyWinners(List<String> winners) {
+        if (winners.isEmpty()) {
+            return " Товарищеский тур: шаурму никто не покупает.";
+        }
+        return (winners.size() == 1 ? " Товарищеский тур выиграл " : " Товарищеский тур выиграли ")
+                + String.join(", ", winners) + ". Шаурму никто не покупает.";
     }
 
     static String matchWord(int count) {

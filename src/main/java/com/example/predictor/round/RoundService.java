@@ -295,9 +295,22 @@ public class RoundService {
         // Пустые туры показываются только тому, кто собирает состав: ему нужно место, куда
         // нажать, чтобы выбрать матчи. Остальным тур без матчей не говорит ничего — это ещё
         // не тур, а заготовка, и в списке он только мешает.
+        //
+        // Заготовка не нужна, если в этой неделе уже есть настоящий тур: топ-матчи заводят
+        // туры с ключом по дню первого матча (2 декабря, 6 декабря), и пустая заготовка
+        // на понедельник висела рядом с ними до конца недели, хотя выбирать в неё было уже
+        // нечего. И не нужна аннулированная: аннулировать в пустом туре нечего, это значит
+        // «не нужен», а вернуть в зачёт пустоту незачем.
         if (canSelect) {
             for (LocalDate week = time.currentWeek(); !week.isAfter(to); week = week.plusWeeks(1)) {
-                if (!byWeek.containsKey(week)) {
+                boolean weekHasRound = false;
+                for (LocalDate key : byWeek.keySet()) {
+                    if (!key.isBefore(week) && !key.isAfter(week.plusDays(6))) {
+                        weekHasRound = true;
+                        break;
+                    }
+                }
+                if (!byWeek.containsKey(week) && !weekHasRound && !cancelled.contains(week)) {
                     list.add(new RoundSummary(week, RoundStatus.UPCOMING, 0, 0, 0, null, true,
                             0, memberList.size(), canSelect, titles.get(week), null,
                             friendly.contains(week), List.of(), null,

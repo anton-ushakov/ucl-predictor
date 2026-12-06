@@ -50,6 +50,16 @@ public interface MatchRepository extends JpaRepository<FootballMatch, Long> {
                                    @Param("from") java.time.Instant from,
                                    @Param("to") java.time.Instant to);
 
+    /** Команды-хозяева с турниром, где они играли: по турниру узнаём страну клуба. */
+    @Query("select distinct m.homeTeam, m.competition.id from FootballMatch m "
+            + "where (m.ownerGroupId is null or m.ownerGroupId = :groupId) and m.competition is not null")
+    List<Object[]> findHomeTeamCompetitions(@Param("groupId") Long groupId);
+
+    /** То же для команд-гостей. */
+    @Query("select distinct m.awayTeam, m.competition.id from FootballMatch m "
+            + "where (m.ownerGroupId is null or m.ownerGroupId = :groupId) and m.competition is not null")
+    List<Object[]> findAwayTeamCompetitions(@Param("groupId") Long groupId);
+
     /** Оригинальные названия команд-хозяев во всех матчах, доступных группе. */
     @Query("select distinct m.homeTeam from FootballMatch m "
             + "where m.ownerGroupId is null or m.ownerGroupId = :groupId")

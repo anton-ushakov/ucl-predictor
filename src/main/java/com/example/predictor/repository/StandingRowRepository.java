@@ -20,4 +20,9 @@ public interface StandingRowRepository extends JpaRepository<StandingRowEntity, 
     @Query("select distinct r.teamExternalId, r.teamName from StandingRowEntity r "
             + "where r.teamName is not null")
     List<Object[]> findAllTeamIdsAndNames();
+
+    /** Команды из таблиц с турниром таблицы: по нему узнаём страну клуба. */
+    @Query("select distinct r.teamName, r.competitionId from StandingRowEntity r "
+            + "where r.teamName is not null")
+    List<Object[]> findTeamNamesAndCompetitions();
 }

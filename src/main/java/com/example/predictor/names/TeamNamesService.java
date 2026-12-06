@@ -31,7 +31,12 @@ import java.util.List;
 public class TeamNamesService {
 
     /** Одна строка словаря. inMatches=false: команда встречается только в таблице турнира. */
-    public record TeamNameItem(String original, String russian, boolean inMatches) {
+    public record TeamNameItem(String original, String russian, boolean inMatches,
+                               /** «Сборные», страна клуба («Англия») или «Другие клубы». */
+                               String section, boolean national) {
+        public TeamNameItem(String original, String russian, boolean inMatches) {
+            this(original, russian, inMatches, null, false);
+        }
     }
 
     /** Команда у источника: номер и название под этим номером. */
@@ -50,9 +55,15 @@ public class TeamNamesService {
     private final TeamNameRepository names;
     private final MatchRepository matches;
     private final com.example.predictor.repository.StandingRowRepository standings;
+    private final com.example.predictor.repository.CompetitionRepository competitions;
+    private final com.example.predictor.repository.TeamRepository catalog;
 
     public TeamNamesService(GroupAccess access, TeamNameRepository names, MatchRepository matches,
-                            com.example.predictor.repository.StandingRowRepository standings) {
+                            com.example.predictor.repository.StandingRowRepository standings,
+                            com.example.predictor.repository.CompetitionRepository competitions,
+                            com.example.predictor.repository.TeamRepository catalog) {
+        this.competitions = competitions;
+        this.catalog = catalog;
         this.access = access;
         this.names = names;
         this.matches = matches;
@@ -100,7 +111,7 @@ public class TeamNamesService {
         matchTeams.addAll(named(matches.findAwayTeamIdsAndNames()));
         List<String> fromTables = unknownInMatches(tableTeams, matchTeams);
 
-        List<TeamNameItem> teams = rows(fromMatches, fromTables, dictionary);
+        List<TeamNameItem> teams = withSections(rows(fromMatches, fromTables, dictionary), groupId);
         int translated = 0;
         int missing = 0;
         int missingInTables = 0;
@@ -128,6 +139,46 @@ public class TeamNamesService {
         }
         return new TeamNamesView(ms.isOwner(), ms.group().isUseRussianNames(), translated, missing,
                 teams, note);
+    }
+
+    /** Проставить каждой команде раздел: сборные или страна клуба. */
+    private List<TeamNameItem> withSections(List<TeamNameItem> teams, Long groupId) {
+        Map<Long, com.example.predictor.domain.Competition> byId = new HashMap<>();
+        for (com.example.predictor.domain.Competition c : competitions.findAll()) {
+            byId.put(c.getId(), c);
+        }
+        Map<String, java.util.Set<Long>> played = new HashMap<>();
+        TeamSections.collect(matches.findHomeTeamCompetitions(groupId), played);
+        TeamSections.collect(matches.findAwayTeamCompetitions(groupId), played);
+        TeamSections.collect(standings.findTeamNamesAndCompetitions(), played);
+        java.util.Set<String> nationals = new java.util.HashSet<>();
+        for (com.example.predictor.domain.Team t : catalog.findAll()) {
+            if (t.getKind() == com.example.predictor.domain.Team.Kind.NATIONAL) {
+                nationals.add(TeamSections.key(t.getName()));
+                if (t.getOriginalName() != null) {
+                    nationals.add(TeamSections.key(t.getOriginalName()));
+                }
+            }
+        }
+        List<TeamNameItem> out = new ArrayList<>(teams.size());
+        for (TeamNameItem t : teams) {
+            String key = TeamSections.key(t.original());
+            List<com.example.predictor.domain.Competition> where = new ArrayList<>();
+            for (Long id : played.getOrDefault(key, java.util.Set.of())) {
+                com.example.predictor.domain.Competition c = byId.get(id);
+                if (c != null) {
+                    where.add(c);
+                }
+            }
+            // сначала главные турниры: чемпионат страны важнее «Другого»
+            where.sort(Comparator.comparingInt(com.example.predictor.domain.Competition::getSortOrder));
+            boolean national = nationals.contains(key)
+                    || (t.russian() != null && nationals.contains(TeamSections.key(t.russian())));
+            String section = TeamSections.sectionOf(where, national);
+            out.add(new TeamNameItem(t.original(), t.russian(), t.inMatches(), section,
+                    TeamSections.NATIONAL.equals(section)));
+        }
+        return out;
     }
 
     /**

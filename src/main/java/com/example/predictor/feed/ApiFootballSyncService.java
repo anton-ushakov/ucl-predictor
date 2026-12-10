@@ -234,7 +234,7 @@ public class ApiFootballSyncService {
                     s == null ? null : s.homeScore(), s == null ? null : s.awayScore(),
                     s == null ? null : s.extraHome(), s == null ? null : s.extraAway(),
                     s == null ? null : s.penHome(), s == null ? null : s.penAway(),
-                    s == null ? null : s.duration());
+                    s == null ? null : s.duration(), java.time.Instant.now());
             match.noteSettled(java.time.Instant.now(), scoreFixed);
             matches.save(match);
         }

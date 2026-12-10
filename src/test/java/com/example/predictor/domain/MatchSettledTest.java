@@ -94,4 +94,48 @@ class MatchSettledTest {
 
         assertNull(m.getSettledAt());
     }
+
+    @Test
+    void staleFeedDoesNotEraseAnOldResult() {
+        FootballMatch m = match();
+        finish(m, 2, 4, "REGULAR");
+        m.noteSettled(WHISTLE, false);
+
+        // назавтра список турнира у источника снова отдаёт матч «запланированным» без счёта
+        Instant nextDay = KICKOFF.plusSeconds(15 * 3600);
+        boolean changed = m.applyFeed("Спортинг", "МЮ", null, null, KICKOFF, WEEK, "LEAGUE_STAGE", 5,
+                MatchStatus.SCHEDULED, null, null, null, null, null, null, null, nextDay);
+        m.noteSettled(nextDay, changed);
+
+        assertEquals(false, changed);
+        assertTrue(m.isFinished());
+        assertEquals(2, m.getHomeScore());
+        assertEquals(4, m.getAwayScore());
+        assertEquals(WHISTLE, m.getSettledAt());
+    }
+
+    @Test
+    void staleFeedRightAfterTheWhistleIsStillBelieved() {
+        FootballMatch m = match();
+        finish(m, 2, 2, "REGULAR");
+
+        // через час после начала источник передумал — тут ему верим, как и раньше
+        Instant soon = KICKOFF.plusSeconds(3600);
+        m.applyFeed("Спортинг", "МЮ", null, null, KICKOFF, WEEK, "LEAGUE_STAGE", 5,
+                MatchStatus.LIVE, 2, 2, null, null, null, null, null, soon);
+
+        assertEquals(MatchStatus.LIVE, m.getStatus());
+    }
+
+    @Test
+    void correctedScoreOfAnOldMatchIsStillTaken() {
+        FootballMatch m = match();
+        finish(m, 2, 3, "REGULAR");
+        Instant nextWeek = KICKOFF.plusSeconds(7 * 24 * 3600);
+        boolean changed = m.applyFeed("Спортинг", "МЮ", null, null, KICKOFF, WEEK, "LEAGUE_STAGE", 5,
+                MatchStatus.FINISHED, 2, 2, null, null, null, null, "REGULAR", nextWeek);
+
+        assertTrue(changed);
+        assertEquals(2, m.getAwayScore());
+    }
 }

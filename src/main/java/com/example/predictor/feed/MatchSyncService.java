@@ -222,7 +222,7 @@ public class MatchSyncService {
                         s == null ? null : s.homeScore(), s == null ? null : s.awayScore(),
                         s == null ? null : s.extraHome(), s == null ? null : s.extraAway(),
                         s == null ? null : s.penHome(), s == null ? null : s.penAway(),
-                        s == null ? null : s.duration());
+                        s == null ? null : s.duration(), Instant.now());
                 match.applyTeamIds(m.homeTeamId(), m.awayTeamId());
                 match.noteSettled(Instant.now(), scoreFixed);
                 matches.save(match);

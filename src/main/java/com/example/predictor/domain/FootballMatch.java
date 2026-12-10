@@ -234,6 +234,45 @@ public class FootballMatch {
                              Integer homeScore, Integer awayScore,
                              Integer extraHome, Integer extraAway, Integer penHome, Integer penAway,
                              String duration) {
+        return applyFeed(homeTeam, awayTeam, homeCrest, awayCrest, kickoffAt, roundWeek, stage,
+                matchday, status, homeScore, awayScore, extraHome, extraAway, penHome, penAway,
+                duration, null);
+    }
+
+    /** Сколько после начала матча источнику ещё верим, если он «отменяет» сыгранный матч. */
+    static final java.time.Duration UNFINISH_WINDOW = java.time.Duration.ofHours(6);
+
+    /**
+     * То же, с защитой сыгранного матча от устаревших данных.
+     *
+     * Список матчей турнира у football-data бывает отстаёт от карточки матча на сутки и
+     * больше: матч давно сыгран, а в списке он снова «запланирован» и без счёта. Раньше
+     * сервер верил списку и стирал счёт — так 10.12.2026 пропали результаты всех матчей
+     * среды. Теперь сыгранный матч со счётом откатывается назад, только пока он свежий
+     * (источник и правда передумывает сразу после свистка), а позже — нет. Поправка самого
+     * счёта («сыгран» с другими цифрами) принимается всегда.
+     *
+     * @param now текущее время; null — без защиты (как раньше)
+     */
+    public boolean applyFeed(String homeTeam, String awayTeam, String homeCrest, String awayCrest,
+                             Instant kickoffAt, LocalDate roundWeek,
+                             String stage, Integer matchday, MatchStatus status,
+                             Integer homeScore, Integer awayScore,
+                             Integer extraHome, Integer extraAway, Integer penHome, Integer penAway,
+                             String duration, Instant now) {
+        boolean incomingFinished = status == MatchStatus.FINISHED
+                && homeScore != null && awayScore != null;
+        if (now != null && isFinished() && !incomingFinished && this.kickoffAt != null
+                && now.isAfter(this.kickoffAt.plus(UNFINISH_WINDOW))) {
+            // устаревшие данные о давно сыгранном матче: счёт не трогаем
+            if (homeCrest != null) {
+                this.homeCrest = homeCrest;
+            }
+            if (awayCrest != null) {
+                this.awayCrest = awayCrest;
+            }
+            return false;
+        }
         boolean wasFinished = this.status == MatchStatus.FINISHED;
         Integer oldHome = this.homeScore;
         Integer oldAway = this.awayScore;

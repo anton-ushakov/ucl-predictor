@@ -105,9 +105,69 @@ function every(ms, fn) {
   timer = setInterval(() => { if (!document.hidden) fn(); }, ms);
 }
 
+// ------------------------------------------------------------------ оповещения
+
+// iPhone даёт оповещения только сайту, добавленному на экран «Домой» и открытому оттуда
+const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+function urlKey(b64) {
+  const s = (b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+
+async function pushSubscription() {
+  if (!pushSupported) return null;
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+async function sendSubscription(sub) {
+  const json = sub.toJSON();
+  await api("POST", "/webpush/subscribe", {
+    endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth, origin: location.origin,
+  });
+}
+
+/** Включить оповещения: только по нажатию — iPhone иначе не спросит разрешения. */
+async function enablePush() {
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    throw new Error("Оповещения запрещены. Разрешить их можно в настройках телефона для этого сайта.");
+  }
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    const { publicKey } = await api("GET", "/webpush/key");
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlKey(publicKey) });
+  }
+  await sendSubscription(sub);
+}
+
+async function disablePush() {
+  const sub = await pushSubscription();
+  if (!sub) return;
+  try { await api("DELETE", "/webpush/subscribe", { endpoint: sub.endpoint }); } catch (_) { /* всё равно отписываемся */ }
+  await sub.unsubscribe();
+}
+
+/** Что сказать про оповещения: null — всё включено, говорить не о чем. */
+async function pushState() {
+  if (!pushSupported) {
+    return isIos && !standalone ? "ios-install" : "unsupported";
+  }
+  if (Notification.permission === "denied") return "denied";
+  const sub = await pushSubscription();
+  return sub && Notification.permission === "granted" ? "on" : "off";
+}
+
 // ------------------------------------------------------------------ вход
 
 function signOut() {
+  // вход уже недействителен: просто отписываем браузер, сервер узнает об этом сам
+  pushSubscription().then((sub) => sub && sub.unsubscribe()).catch(() => {});
   store.token = null;
   store.group = null;
   tabs.hidden = true;
@@ -247,10 +307,27 @@ async function showRounds() {
         r.friendly ? "товарищеский" : null,
       ].filter(Boolean).map(esc).join(" · ")}</div>
     </a>`;
+  const push = await pushState().catch(() => "unsupported");
+  const pushNote = push === "off" && !localStorage.getItem("pushAsked")
+    ? `<div class="note">Включите оповещения — напомним о туре и покажем итоги.
+        <button class="btn" id="pushOn">Включить оповещения</button></div>`
+    : push === "ios-install" && !localStorage.getItem("iosHint")
+    ? `<div class="note">Чтобы приходили оповещения, добавьте лигу на экран «Домой»: «Поделиться» →
+        «На экран „Домой“», и откройте её оттуда. <button class="btn quiet" id="iosOk">Понятно</button></div>`
+    : "";
   app.innerHTML = `
     ${head(group.name, store.name)}
+    ${pushNote}
     ${active.length ? active.map(card).join("") : '<div class="empty">Новых туров пока нет.</div>'}
     ${played.length ? `<h2>Сыгранные</h2>${played.map(card).join("")}` : ""}`;
+  const on = document.getElementById("pushOn");
+  if (on) on.onclick = async () => {
+    localStorage.setItem("pushAsked", "1");
+    try { await enablePush(); showRounds(); }
+    catch (e) { app.insertAdjacentHTML("afterbegin", errorBox(e)); }
+  };
+  const ok = document.getElementById("iosOk");
+  if (ok) ok.onclick = () => { localStorage.setItem("iosHint", "1"); showRounds(); };
 }
 
 // --------------------------------------------------------------- один тур
@@ -513,19 +590,45 @@ async function showMore() {
     ${head("Ещё", store.name)}
     ${groups.length > 1 ? `<h2>Группа</h2>${groups.map((g) => `
       <button class="btn ${g.id === store.group ? "" : "quiet"}" data-group="${g.id}">${esc(g.name)}</button>`).join("")}` : ""}
+    <h2>Оповещения</h2>
+    <div class="card" id="pushBox">${pushText(await pushState().catch(() => "unsupported"))}</div>
     <h2>Как на телефоне</h2>
     <div class="card small">На iPhone откройте эту страницу в Safari, нажмите «Поделиться» и
       «На экран „Домой“» — лига откроется как приложение, со своим значком.
-      Настройки группы, состав туров и оповещения пока есть только в приложении для Android.</div>
+      Настройки группы, состав туров, история и голосования пока есть только в приложении
+      для Android.</div>
     <button class="btn quiet" id="out">Выйти</button>`;
+  const box = document.getElementById("pushBox");
+  box.onclick = async (e) => {
+    const action = e.target.dataset.push;
+    if (!action) return;
+    try {
+      if (action === "on") await enablePush(); else await disablePush();
+      box.innerHTML = pushText(await pushState());
+    } catch (er) { box.insertAdjacentHTML("afterbegin", errorBox(er)); }
+  };
   app.querySelectorAll("[data-group]").forEach((b) => {
     b.onclick = () => { store.group = Number(b.dataset.group); location.hash = "#/"; };
   });
   document.getElementById("out").onclick = async () => {
+    // сначала отписка — пока вход ещё действует, иначе оповещения шли бы сюда и дальше
+    try { await disablePush(); } catch (_) { /* выходим всё равно */ }
     try { await api("POST", "/auth/logout"); } catch (_) { /* выходим всё равно */ }
     signOut();
     route();
   };
+}
+
+function pushText(state) {
+  switch (state) {
+    case "on": return `Оповещения включены: о новых турах, напоминания о прогнозе, итоги, чат.
+      <button class="btn quiet" data-push="off">Выключить на этом устройстве</button>`;
+    case "off": return `Оповещения выключены. <button class="btn" data-push="on">Включить оповещения</button>`;
+    case "denied": return "Оповещения запрещены в настройках браузера. Разрешите их там для этого сайта и вернитесь сюда.";
+    case "ios-install": return `На iPhone оповещения приходят только от сайта, добавленного на экран «Домой»:
+      «Поделиться» → «На экран „Домой“», затем откройте лигу с этого значка.`;
+    default: return "Этот браузер не умеет показывать оповещения от сайтов.";
+  }
 }
 
 // --------------------------------------------------------------- маршруты
@@ -560,4 +663,12 @@ route();
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => { /* без офлайна тоже работает */ });
+  // нажали оповещение, а сайт уже открыт: переходим на нужный экран
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data && e.data.open) location.hash = new URL(e.data.open).hash || "#/";
+  });
+  // Подписка уже есть: напомним серверу, чей это браузер (после повторного входа — другой участник)
+  if (store.token && pushSupported && Notification.permission === "granted") {
+    pushSubscription().then((sub) => sub && sendSubscription(sub)).catch(() => {});
+  }
 }

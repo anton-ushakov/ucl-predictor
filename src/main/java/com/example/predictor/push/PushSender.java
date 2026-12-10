@@ -32,15 +32,23 @@ public class PushSender {
 
     private final FirebaseAccess firebase;
     private final DeviceTokenRepository devices;
+    private final WebPushService webPush;
     private final RestClient http = RestClient.create();
 
-    public PushSender(FirebaseAccess firebase, DeviceTokenRepository devices) {
+    public PushSender(FirebaseAccess firebase, DeviceTokenRepository devices, WebPushService webPush) {
         this.firebase = firebase;
         this.devices = devices;
+        this.webPush = webPush;
     }
 
     /** Рассылает пачку только что созданных оповещений их получателям. */
     public void push(List<Notification> notifications) {
+        // веб-версии (iPhone, браузеры) — своим путём, Firebase для неё не нужен
+        try {
+            webPush.push(notifications);
+        } catch (RuntimeException e) {
+            log.warn("Веб-оповещения не разосланы: {}", e.getMessage());
+        }
         if (!firebase.isConfigured() || notifications == null || notifications.isEmpty()) {
             return;
         }

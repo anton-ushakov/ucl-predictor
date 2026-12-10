@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Шаурма-лига</title>
+  <meta name="theme-color" content="#ECEFF4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F1218" media="(prefers-color-scheme: dark)">
+  <!-- iPhone: «На экран Домой» открывает сайт как приложение, без адресной строки -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Шаурма-лига">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="/icons/icon-192.png">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <main id="app" aria-live="polite"></main>
+  <nav id="tabs" class="tabs" hidden>
+    <a href="#/" data-tab="rounds">Туры</a>
+    <a href="#/table" data-tab="table">Зачёт</a>
+    <a href="#/chat" data-tab="chat">Чат</a>
+    <a href="#/more" data-tab="more">Ещё</a>
+  </nav>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

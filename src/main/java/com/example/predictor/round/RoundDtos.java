@@ -172,7 +172,20 @@ public final class RoundDtos {
                              * сам ещё не загадал: ему собирать тур и тормошить забывших,
                              * а чужие прогнозы при этом остаются закрытыми, как у всех.
                              */
-                            List<String> submittedNames, List<String> startedNames) {
+                            List<String> submittedNames, List<String> startedNames,
+                            /**
+                             * Шансы выиграть и проиграть тур, пока он идёт (см. RoundChances).
+                             * Пусто, когда тур подведён или аннулирован, а также тому, кто
+                             * ещё не сдал прогноз: по шансам можно догадаться о чужих счетах.
+                             */
+                            List<Chance> chances) {
+    }
+
+    /**
+     * Шанс участника выиграть тур и проиграть его: доля от 0 до 1. lose = null в
+     * товарищеском туре — проигравшего в нём нет.
+     */
+    public record Chance(long userId, double win, Double lose) {
     }
 
     /**

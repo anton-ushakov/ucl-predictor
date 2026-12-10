@@ -592,12 +592,17 @@ public class RoundService {
         }
 
         boolean canSubmit = open > 0 && !week.isAfter(time.lastRoundKey());
+        // Шансы — только пока тур идёт и только тем, кому чужие прогнозы уже не секрет:
+        // сдавшему свой (как и сами прогнозы, по RevealPolicy) или когда приём закрыт.
+        boolean iPredicted = predictorIds.contains(me);
+        boolean showChancesBase = !finalized && !standings.isEmpty() && (iPredicted || open == 0);
         java.util.Optional<com.example.predictor.domain.GroupRound> roundRow =
                 groupRounds.findByGroupIdAndRoundKey(groupId, week);
         boolean roundCancelled = roundRow
                 .map(com.example.predictor.domain.GroupRound::isCancelled).orElse(false);
         RoundStatus status =
                 RoundStatus.of(finalized, started, allOver, !all.isEmpty(), roundCancelled);
+        boolean showChances = showChancesBase && !roundCancelled;
         String note = roundCancelled
                 ? "Тур аннулирован: баллы за него в зачёт сезона не идут, долгов по шаурме за него нет. "
                 + "Прогнозы на месте, тур можно вернуть в зачёт в любой момент."
@@ -631,7 +636,59 @@ public class RoundService {
                 ms.isOwner() ? whoSubmitted(memberList, countingMatches, byMatch, rules, now, true)
                         : List.of(),
                 ms.isOwner() ? whoSubmitted(memberList, countingMatches, byMatch, rules, now, false)
-                        : List.of());
+                        : List.of(),
+                showChances ? chances(week, countingMatches, infos, all, memberList, rules, jokers,
+                        outOfCompetition, friendly, now) : List.of());
+    }
+
+    /**
+     * Шансы участников выиграть и проиграть тур: несыгранные матчи «доигрываются» много раз
+     * (подробно — в RoundChances). Считается по тем же правилам, что и итоги тура.
+     */
+    private List<Chance> chances(LocalDate week, List<FootballMatch> countingMatches,
+                                 Map<Long, ScoreDecisionService.Info> infos, List<Prediction> all,
+                                 List<GroupMember> memberList, Rules rules, Map<Long, Long> jokers,
+                                 Set<Long> outOfCompetition, boolean friendly, Instant now) {
+        List<StandingsCalculator.Guess> guesses = new ArrayList<>();
+        Map<Long, List<StandingsCalculator.Guess>> byMatchGuess = new HashMap<>();
+        Set<Long> predictors = new HashSet<>();
+        for (Prediction p : all) {
+            StandingsCalculator.Guess g = new StandingsCalculator.Guess(p.getUser().getId(),
+                    p.getMatch().getId(), p.getHomeGoals(), p.getAwayGoals(), p.getCreatedAt());
+            guesses.add(g);
+            byMatchGuess.computeIfAbsent(g.matchId(), k -> new ArrayList<>()).add(g);
+            predictors.add(p.getUser().getId());
+        }
+        List<Long> participants = RoundParticipants.select(toMembers(memberList), predictors);
+
+        List<StandingsCalculator.FinishedMatch> fixed = new ArrayList<>();
+        List<RoundChances.Pending> pending = new ArrayList<>();
+        // зерно случайности — от состояния тура: пока счёт не менялся, проценты не прыгают
+        long seed = week.toEpochDay();
+        for (FootballMatch m : countingMatches) {
+            ScoreDecisionService.Info info = infos.get(m.getId());
+            if (info != null && info.kind().counted()) {
+                int h = m.scoreHome(info.basis());
+                int a = m.scoreAway(info.basis());
+                fixed.add(new StandingsCalculator.FinishedMatch(m.getId(), h, a));
+                seed = seed * 31 + m.getId() * 7 + h * 3 + a;
+            } else if (info != null && info.kind().settled()) {
+                continue; // отменён или не учитывается
+            } else if (m.getStatus() == MatchStatus.CANCELLED
+                    || m.getStatus() == MatchStatus.POSTPONED) {
+                continue;
+            } else {
+                RoundChances.Pending p = RoundChances.pending(m,
+                        byMatchGuess.getOrDefault(m.getId(), List.of()), now);
+                pending.add(p);
+                seed = seed * 31 + m.getId() * 5 + p.startHome() * 3 + p.startAway();
+            }
+        }
+        if (fixed.isEmpty() && pending.isEmpty()) {
+            return List.of();
+        }
+        return RoundChances.estimate(fixed, pending, guesses, participants, rules.tiebreakers(),
+                rules.scoring(), jokers, outOfCompetition, friendly, seed);
     }
 
     /**

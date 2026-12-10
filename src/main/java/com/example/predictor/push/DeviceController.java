@@ -21,7 +21,11 @@ import java.time.Instant;
 @RequestMapping("/api/devices")
 public class DeviceController {
 
-    public record DeviceRequest(@NotBlank @Size(max = 500) String token) {
+    /** versionCode — сборка приложения; старые сборки его не присылают. */
+    public record DeviceRequest(@NotBlank @Size(max = 500) String token, Integer versionCode) {
+        public DeviceRequest(String token) {
+            this(token, null);
+        }
     }
 
     public record DeviceResult(boolean push, String message) {
@@ -49,9 +53,14 @@ public class DeviceController {
         devices.findByToken(token).ifPresentOrElse(
                 existing -> {
                     existing.touch(user.getId(), now);
+                    existing.setAppVersion(request.versionCode());
                     devices.save(existing);
                 },
-                () -> devices.save(new DeviceToken(user.getId(), token, now)));
+                () -> {
+                    DeviceToken fresh = new DeviceToken(user.getId(), token, now);
+                    fresh.setAppVersion(request.versionCode());
+                    devices.save(fresh);
+                });
         return new DeviceResult(firebase.isConfigured(),
                 firebase.isConfigured()
                         ? "Телефон будет получать оповещения сразу"

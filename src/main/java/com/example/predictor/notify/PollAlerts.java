@@ -108,7 +108,8 @@ public class PollAlerts {
     private static List<GroupMember> open(List<GroupMember> memberList) {
         List<GroupMember> list = new java.util.ArrayList<>(memberList.size());
         for (GroupMember gm : memberList) {
-            if (!gm.getUser().isBlocked()) {
+            // заблокированным и тем, за кого прогнозы вносит другой (бот), оповещение ни к чему
+            if (com.example.predictor.poll.PollService.canVote(gm)) {
                 list.add(gm);
             }
         }

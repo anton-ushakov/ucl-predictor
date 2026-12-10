@@ -68,7 +68,7 @@ public class PushSender {
         List<String> dead = new ArrayList<>();
         for (Notification n : notifications) {
             for (DeviceToken device : byUser.getOrDefault(n.getUserId(), List.of())) {
-                if (send(accessToken, device.getToken(), n, dead)) {
+                if (send(accessToken, device.getToken(), device.getAppVersion(), n, dead)) {
                     sent++;
                 }
             }
@@ -81,7 +81,16 @@ public class PushSender {
         }
     }
 
-    private boolean send(String accessToken, String deviceToken, Notification n, List<String> dead) {
+    /**
+     * С этой сборки приложение принимает нажатие на оповещение, нарисованное системой.
+     * Без особого действия система при свёрнутом приложении просто поднимала его, не говоря,
+     * какое оповещение нажали, — и человек оказывался на главном экране, а не в голосовании.
+     */
+    static final int CLICK_ACTION_SINCE = 26;
+    static final String CLICK_ACTION = "com.example.shaurmaleague.OPEN_NOTIFICATION";
+
+    private boolean send(String accessToken, String deviceToken, Integer appVersion,
+                         Notification n, List<String> dead) {
         // Заголовок и текст обычно пишет сама система: так оповещение дойдёт, даже если
         // приложение закрыто. У новой версии иначе: в её оповещении нужны кнопки «Скачать»
         // и «Обновить», а нарисовать их может только приложение — значит, и показывать
@@ -110,7 +119,11 @@ public class PushSender {
                         + "\"title\":\"" + Json.escape(n.getTitle()) + "\","
                         + "\"body\":\"" + Json.escape(n.getBody()) + "\"},")
                 + "\"data\":" + data + ","
-                + "\"android\":{\"priority\":\"high\"}"
+                + "\"android\":{\"priority\":\"high\""
+                + (!appDraws && appVersion != null && appVersion >= CLICK_ACTION_SINCE
+                        ? ",\"notification\":{\"click_action\":\"" + CLICK_ACTION + "\"}"
+                        : "")
+                + "}"
                 + "}}";
 
         try {

@@ -29,6 +29,10 @@ public class DeviceToken {
     @Column(name = "seen_at", nullable = false)
     private Instant seenAt;
 
+    /** Сборка приложения (versionCode); null — старая сборка, которая её не сообщала. */
+    @Column(name = "app_version")
+    private Integer appVersion;
+
     protected DeviceToken() {
     }
 
@@ -50,4 +54,9 @@ public class DeviceToken {
     public String getToken() { return token; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getSeenAt() { return seenAt; }
+    public Integer getAppVersion() { return appVersion; }
+
+    public void setAppVersion(Integer appVersion) {
+        this.appVersion = appVersion;
+    }
 }

@@ -78,7 +78,7 @@ public class PollService {
         Instant now = Instant.now();
         List<GroupPoll> all = polls.findByGroupIdOrderByIdDesc(groupId);
         Map<Long, UserLabel> names = labels(groupId);
-        int memberCount = names.size();
+        int memberCount = voterCount(groupId);
 
         Map<Long, List<PollVote>> byPoll = new HashMap<>();
         if (!all.isEmpty()) {
@@ -134,7 +134,7 @@ public class PollService {
         alerts.newPoll(ms.group(), user, poll.getId(), clean, now);
 
         Map<Long, UserLabel> names = labels(groupId);
-        return toDto(poll, List.of(), user, ms, names, names.size(), now);
+        return toDto(poll, List.of(), user, ms, names, voterCount(groupId), now);
     }
 
     @Transactional
@@ -155,7 +155,7 @@ public class PollService {
         }
         votes.flush();
         Map<Long, UserLabel> names = labels(groupId);
-        return toDto(poll, votes.findByPollIdIn(List.of(pollId)), user, ms, names, names.size(),
+        return toDto(poll, votes.findByPollIdIn(List.of(pollId)), user, ms, names, voterCount(groupId),
                 now);
     }
 
@@ -172,7 +172,7 @@ public class PollService {
         poll.close(now);
         polls.save(poll);
         Map<Long, UserLabel> names = labels(groupId);
-        return toDto(poll, votes.findByPollIdIn(List.of(pollId)), user, ms, names, names.size(),
+        return toDto(poll, votes.findByPollIdIn(List.of(pollId)), user, ms, names, voterCount(groupId),
                 now);
     }
 
@@ -250,6 +250,26 @@ public class PollService {
             return "Голосование закончилось, а голосов так и не было.";
         }
         return poll.isOpenVotes() ? "Голосование закончилось." : "Закрытое голосование, только итог.";
+    }
+
+    /**
+     * Сколько человек может голосовать: все участники, кроме тех, за кого прогнозы вносит
+     * другой (например, бот Клодиньо). Сами они в приложение не заходят и не проголосуют,
+     * а в счётчике «проголосовали 5 из 7» выглядели бы вечными молчунами.
+     */
+    private int voterCount(Long groupId) {
+        int count = 0;
+        for (GroupMember gm : members.findAllWithUser(groupId)) {
+            if (canVote(gm)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** Голосует ли участник: за кого вносят прогнозы, тот в голосованиях не участвует. */
+    public static boolean canVote(GroupMember gm) {
+        return gm.getProxyBy() == null && !gm.getUser().isBlocked();
     }
 
     private Map<Long, UserLabel> labels(Long groupId) {

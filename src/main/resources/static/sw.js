@@ -3,7 +3,7 @@
 // прогнозы всегда свежие. Оболочка — «сначала сеть»: новая версия видна сразу после
 // обновления сервера, а копия нужна только на случай, когда связи нет.
 
-const CACHE = "shaurma-web-v2";
+const CACHE = "shaurma-web-v3";
 const SHELL = ["/", "/index.html", "/app.css", "/app.js", "/manifest.json",
   "/icons/icon-192.png", "/fonts/golos_text_regular.ttf", "/fonts/golos_text_semibold.ttf",
   "/fonts/oswald_semibold.ttf"];

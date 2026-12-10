@@ -180,6 +180,8 @@ public class WebPushService {
         String url;
         if (n.getType() == NotificationType.CHAT) {
             url = "/#/chat";
+        } else if (n.getType() == NotificationType.POLL) {
+            url = "/#/polls";
         } else if (n.getRoundWeek() != null) {
             url = "/#/round/" + n.getRoundWeek();
         } else {

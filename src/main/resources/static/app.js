@@ -495,13 +495,129 @@ async function showRound(week) {
 
 // --------------------------------------------------------------- общий зачёт
 
-async function showTable() {
+// те же цвета линий, что в приложении: игрок узнаёт себя на обоих
+const LINE_COLORS = ["#1F6F4A", "#CB4B3F", "#3C6FB5", "#D79A25", "#7A4FA3", "#3E8E8A"];
+const shortWeek = (iso) => { const [, m, d] = iso.split("-"); return `${Number(d)}.${Number(m)}`; };
+
+/** Среднее нарастающим итогом: пропущенный тур не тянет вниз. */
+function runningAverage(pointsList, weeks) {
+  let sum = 0, played = 0;
+  const out = [];
+  for (let i = 0; i < weeks; i++) {
+    const p = pointsList[i];
+    if (p != null) { sum += p; played++; }
+    out.push(played ? sum / played : null);
+  }
+  return out;
+}
+
+/**
+ * График по турам: линия на игрока. Точки нажимаются — под графиком подпись с цифрами.
+ * series: [{name, values: [число|null по турам], note(i) → текст подписи}]
+ */
+function chartHtml(id, weeks, series) {
+  const W = 320, H = 150, P = 8;
+  const all = series.flatMap((s) => s.values.filter((v) => v != null));
+  const top = Math.max(1, ...all);
+  const x = (i) => P + (W - 2 * P) * (weeks.length === 1 ? 0.5 : i / (weeks.length - 1));
+  const y = (v) => P + (H - 2 * P) * (1 - v / top);
+  const grid = [0, 0.5, 1].map((f) =>
+    `<line x1="0" x2="${W}" y1="${P + (H - 2 * P) * f}" y2="${P + (H - 2 * P) * f}" stroke="var(--rule)" stroke-width="1"/>`).join("");
+  const lines = series.map((s, k) => {
+    const color = LINE_COLORS[k % LINE_COLORS.length];
+    const pts = s.values.map((v, i) => (v == null ? null : [x(i), y(v)]));
+    const d = pts.filter(Boolean).map((p, j) => `${j ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+    const dots = pts.map((p, i) => (p ? `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3" fill="${color}"/>
+      <circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="11" fill="transparent" data-k="${k}" data-i="${i}" style="cursor:pointer"/>` : "")).join("");
+    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${k === 0 ? 2.6 : 2}" stroke-linejoin="round" opacity="${k === 0 ? 1 : 0.8}"/>${dots}`;
+  }).join("");
+  const legend = series.map((s, k) =>
+    `<span style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${LINE_COLORS[k % LINE_COLORS.length]}"></span> ${esc(s.legend || s.name)}</span>`).join(" &nbsp; ");
+  return `<div class="card" id="${id}">
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="График по турам">${grid}${lines}</svg>
+    <div class="row small"><span class="grow">${esc(shortWeek(weeks[0]))}</span><span>${esc(shortWeek(weeks[weeks.length - 1]))}</span></div>
+    <div class="small" data-caption style="min-height:1.4em;margin-top:6px"></div>
+    <div class="small" style="margin-top:6px;line-height:1.8">${legend}</div>
+  </div>`;
+}
+
+function bindChart(id, series) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const k = e.target.dataset.k, i = e.target.dataset.i;
+    const caption = box.querySelector("[data-caption]");
+    if (k === undefined) { caption.textContent = ""; return; }
+    const s = series[Number(k)];
+    caption.innerHTML = `<b style="color:${LINE_COLORS[Number(k) % LINE_COLORS.length]}">${esc(s.note(Number(i)))}</b>`;
+  });
+}
+
+async function showTable(seasonParam) {
   spinner();
   const ctx = await currentGroup();
   if (!ctx) return noGroup();
-  const rows = await api("GET", `/groups/${ctx.group.id}/leaderboard`);
+  const gid = ctx.group.id;
+  let seasons = null;
+  try { seasons = await api("GET", `/groups/${gid}/seasons`); } catch (_) { /* старый сервер */ }
+  const chosen = seasonParam != null ? seasonParam : (seasons && seasons.currentId != null ? seasons.currentId : null);
+  const q = chosen != null ? `?seasonId=${chosen}` : "";
+  const [rows, form, history] = await Promise.all([
+    api("GET", `/groups/${gid}/leaderboard${q}`),
+    api("GET", `/groups/${gid}/form${q}`).catch(() => null),
+    api("GET", `/groups/${gid}/history`).catch(() => []),
+  ]);
+
+  // туры сезона для истории: от его начала до начала следующего
+  let from = null, to = null;
+  if (seasons && chosen && chosen !== 0) {
+    const sorted = [...seasons.seasons].sort((a, b) => a.startWeek.localeCompare(b.startWeek));
+    const at = sorted.findIndex((x) => x.id === chosen);
+    if (at >= 0) { from = sorted[at].startWeek; to = sorted[at + 1] ? sorted[at + 1].startWeek : null; }
+  }
+  const rounds = history.filter((h) => (!from || h.week >= from) && (!to || h.week < to))
+    .sort((a, b) => b.week.localeCompare(a.week));
+
+  const chips = seasons && seasons.seasons.length ? `<div class="seg" style="overflow-x:auto">
+    ${seasons.seasons.map((x) => `<button data-season="${x.id}" class="${x.id === chosen ? "on" : ""}">${esc(x.name)}</button>`).join("")}
+    <button data-season="0" class="${chosen === 0 ? "on" : ""}">Всё время</button></div>` : "";
+
+  let charts = "";
+  let formSeries = [], avgSeries = [];
+  if (form && form.weeks && form.weeks.length >= 2 && form.lines.length) {
+    formSeries = form.lines.map((l) => ({
+      name: withBadge(l.badge, l.username), values: l.totals,
+      legend: `${l.username} ${l.total}`,
+      note: (i) => `${l.username}, ${shortWeek(form.weeks[i])}: ${points(l.totals[i])} всего` +
+        (l.points[i] != null ? `, за тур ${l.points[i]}` : ", в туре не играл"),
+    }));
+    avgSeries = form.lines.map((l) => {
+      const avg = runningAverage(l.points, form.weeks.length);
+      const last = avg.filter((v) => v != null).pop();
+      return {
+        name: l.username, values: avg,
+        legend: `${l.username} ${last == null ? "—" : last.toFixed(1).replace(".", ",")}`,
+        note: (i) => `${l.username}, ${shortWeek(form.weeks[i])}: в среднем ${avg[i].toFixed(1).replace(".", ",")}` +
+          (l.points[i] != null ? `, за тур ${l.points[i]}` : ", в туре не играл"),
+      };
+    });
+    charts = `<h2>Как идёт сезон</h2>${chartHtml("chartTotal", form.weeks, formSeries)}
+      <h2>Средний балл за тур</h2>${chartHtml("chartAvg", form.weeks, avgSeries)}`;
+  }
+
+  const historyHtml = rounds.length ? `<h2>Сыгранные туры</h2>${rounds.map((h) => {
+    const win = h.rows.filter((r) => r.winner).map((r) => withBadge(r.badge, r.username));
+    const best = h.rows.length ? h.rows[0].points : 0;
+    return `<a class="card" href="#/round/${esc(h.week)}">
+      <div class="row"><div class="grow"><b>${esc(dayMonth(h.week + "T12:00:00Z"))}</b></div>
+        <span class="num">${best}</span></div>
+      <div class="small">${win.length ? `победил ${esc(win.join(", "))}` : ""}${
+        h.buyers && h.buyers.length ? ` · 🌯 покупает ${esc(h.buyers.join(", "))}` : ""}</div></a>`;
+  }).join("")}` : "";
+
   app.innerHTML = `
     ${head("Общий зачёт", ctx.group.name)}
+    ${chips}
     ${rows.length ? `<div class="card standings">${rows.map((r) => `
       <div class="line ${r.leader ? "win" : ""}">
         <div class="place num">${r.place}</div>
@@ -509,7 +625,84 @@ async function showTable() {
           <div class="small">туров ${r.rounds} · точных ${r.exactScores} · побед ${r.wins} · шаурм куплено ${r.losses}</div></div>
         <div class="total num">${r.totalPoints}</div>
       </div>`).join("")}</div>`
-    : '<div class="empty">Общий зачёт появится после первого завершённого тура.</div>'}`;
+    : '<div class="empty">Общий зачёт появится после первого завершённого тура.</div>'}
+    ${charts}
+    ${historyHtml}`;
+  app.querySelectorAll("[data-season]").forEach((b) => {
+    b.onclick = () => showTable(Number(b.dataset.season)).catch((e) => { app.innerHTML = errorBox(e); });
+  });
+  bindChart("chartTotal", formSeries);
+  bindChart("chartAvg", avgSeries);
+}
+
+// --------------------------------------------------------------- голосования
+
+async function showPolls(err) {
+  spinner();
+  const ctx = await currentGroup();
+  if (!ctx) return noGroup();
+  const gid = ctx.group.id;
+  const view = await api("GET", `/groups/${gid}/polls`);
+  const pollCard = (p) => {
+    const voted = p.myVote != null;
+    const result = p.voted ? `<div class="row small" style="margin-top:8px">
+        <span class="grow pitch">за ${p.yes} (${p.yesPercent}%)</span>
+        <span class="chili">против ${p.no} (${p.noPercent}%)</span></div>
+        <div style="display:flex;height:6px;border-radius:3px;overflow:hidden;background:var(--rule);margin-top:4px">
+          <div style="width:${p.yesPercent}%;background:var(--pitch)"></div>
+          <div style="width:${p.noPercent}%;background:var(--chili)"></div></div>` : "";
+    const voters = p.voters && p.voters.length ? `<div class="others">${p.voters.map((v) =>
+      `${esc(withBadge(v.badge, v.username))} — ${v.yes ? "за" : "против"}`).join(" · ")}</div>` : "";
+    return `<div class="card ${!p.closed && !voted ? "open" : ""}">
+      <b>${esc(p.question)}</b>
+      <div class="small">${esc(p.author)} · ${esc(dayTime(p.createdAt))}${p.closesAt && !p.closed ? ` · до ${esc(dayTime(p.closesAt))}` : ""}${p.closed ? " · закончилось" : ""}</div>
+      <div class="small">проголосовали ${p.voted} из ${p.members}${voted ? ` · вы ${p.myVote ? "за" : "против"}` : ""}</div>
+      ${result}${voters}
+      ${!p.closed ? `<div class="row" style="gap:8px">
+        <button class="btn ${p.myVote === true ? "" : "quiet"}" data-vote="${p.id}" data-yes="1">За</button>
+        <button class="btn ${p.myVote === false ? "" : "quiet"}" data-vote="${p.id}" data-yes="0">Против</button></div>` : ""}
+      ${p.canClose ? `<button class="btn quiet" data-close="${p.id}">Закончить голосование</button>` : ""}
+      ${p.note ? `<p class="small">${esc(p.note)}</p>` : ""}
+    </div>`;
+  };
+  app.innerHTML = `
+    ${head("Голосования", ctx.group.name, true)}
+    ${err ? errorBox(err) : ""}
+    ${view.polls.length ? view.polls.map(pollCard).join("") : '<div class="empty">Голосований пока не было.</div>'}
+    <h2>Новое голосование</h2>
+    <form class="card" id="newPoll">
+      <label for="q">Вопрос</label>
+      <input id="q" type="text" maxlength="200" required placeholder="Играем в субботу АПЛ?">
+      <label><input type="checkbox" id="openVotes"> Открытое: в конце видно, кто как ответил</label>
+      <label for="days">Закончится само через, дней (пусто — закончу сам)</label>
+      <input id="days" type="text" inputmode="numeric" maxlength="2">
+      <button class="btn" type="submit">Начать голосование</button>
+    </form>`;
+  app.querySelectorAll("[data-vote]").forEach((b) => {
+    b.onclick = async () => {
+      try { await api("POST", `/groups/${gid}/polls/${b.dataset.vote}/vote`, { yes: b.dataset.yes === "1" }); showPolls(); }
+      catch (e) { showPolls(e); }
+    };
+  });
+  app.querySelectorAll("[data-close]").forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm("Закончить голосование? Голосовать больше будет нельзя.")) return;
+      try { await api("POST", `/groups/${gid}/polls/${b.dataset.close}/close`); showPolls(); }
+      catch (e) { showPolls(e); }
+    };
+  });
+  document.getElementById("newPoll").onsubmit = async (e) => {
+    e.preventDefault();
+    const question = document.getElementById("q").value.trim();
+    const daysRaw = document.getElementById("days").value.replace(/\D/g, "");
+    try {
+      await api("POST", `/groups/${gid}/polls`, {
+        question, openVotes: document.getElementById("openVotes").checked,
+        days: daysRaw ? Number(daysRaw) : null,
+      });
+      showPolls();
+    } catch (er) { showPolls(er); }
+  };
 }
 
 // --------------------------------------------------------------- чат
@@ -590,13 +783,13 @@ async function showMore() {
     ${head("Ещё", store.name)}
     ${groups.length > 1 ? `<h2>Группа</h2>${groups.map((g) => `
       <button class="btn ${g.id === store.group ? "" : "quiet"}" data-group="${g.id}">${esc(g.name)}</button>`).join("")}` : ""}
+    <a class="card" href="#/polls"><b>Голосования</b><div class="small">Спросить друзей и ответить на их вопросы</div></a>
     <h2>Оповещения</h2>
     <div class="card" id="pushBox">${pushText(await pushState().catch(() => "unsupported"))}</div>
     <h2>Как на телефоне</h2>
     <div class="card small">На iPhone откройте эту страницу в Safari, нажмите «Поделиться» и
       «На экран „Домой“» — лига откроется как приложение, со своим значком.
-      Настройки группы, состав туров, история и голосования пока есть только в приложении
-      для Android.</div>
+      Настройки группы и состав туров пока есть только в приложении для Android.</div>
     <button class="btn quiet" id="out">Выйти</button>`;
   const box = document.getElementById("pushBox");
   box.onclick = async (e) => {
@@ -638,7 +831,7 @@ async function route() {
   if (!store.token) return showLogin();
   const hash = location.hash.replace(/^#/, "") || "/";
   const tab = hash.startsWith("/table") ? "table" : hash.startsWith("/chat") ? "chat"
-    : hash.startsWith("/more") ? "more" : "rounds";
+    : hash.startsWith("/more") || hash.startsWith("/polls") ? "more" : "rounds";
   tabs.hidden = false;
   tabs.querySelectorAll("a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   try {
@@ -646,6 +839,7 @@ async function route() {
     if (round) await showRound(round[1]);
     else if (tab === "table") await showTable();
     else if (tab === "chat") await showChat();
+    else if (hash.startsWith("/polls")) await showPolls();
     else if (tab === "more") await showMore();
     else await showRounds();
   } catch (e) {

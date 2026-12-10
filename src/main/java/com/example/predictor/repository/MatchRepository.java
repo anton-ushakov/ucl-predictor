@@ -106,6 +106,25 @@ public interface MatchRepository extends JpaRepository<FootballMatch, Long> {
                                        @Param("to") java.time.Instant to);
 
     /**
+     * Идущие матчи одного источника (начались, итога ещё нет), самые ранние первыми.
+     * Турнир подгружается сразу: матчи обновляются вне транзакции, и ленивый турнир там
+     * уже не прочитать.
+     */
+    @Query("""
+            select m from FootballMatch m
+              join fetch m.competition
+             where m.source = :source
+               and m.externalId is not null
+               and m.status in (com.example.predictor.domain.MatchStatus.SCHEDULED,
+                                com.example.predictor.domain.MatchStatus.LIVE)
+               and m.kickoffAt between :from and :to
+             order by m.kickoffAt, m.id
+            """)
+    List<FootballMatch> findPlayingFromSource(@Param("source") String source,
+                                              @Param("from") java.time.Instant from,
+                                              @Param("to") java.time.Instant to);
+
+    /**
      * Сыгранные матчи этих команд, свежие сверху: по ним считается форма, когда источник
      * её не присылает.
      */

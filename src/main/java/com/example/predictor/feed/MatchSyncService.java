@@ -92,8 +92,32 @@ public class MatchSyncService {
     public Result syncPlaying() {
         Instant now = Instant.now();
         // окно назад: матч давно начался, но итог от источника может опоздать
-        List<Long> playing = matches.findCompetitionsPlaying(
-                now.minus(Duration.ofHours(5)), now);
+        Instant from = now.minus(Duration.ofHours(5));
+        List<FootballMatch> single = matches.findPlayingFromSource(MatchSource.FOOTBALL_DATA, from, now);
+        if (!single.isEmpty()) {
+            // Идущие матчи — поштучно: так свежее. Самые ранние первыми: они ближе к концу.
+            // Больше MAX_SINGLE за заход не спрашиваем, чтобы уложиться в лимит запросов,
+            // остальные (редкий случай) догонит список турнира ниже.
+            Result byOne = syncSingles(single.subList(0, Math.min(MAX_SINGLE, single.size())));
+            if (single.size() <= MAX_SINGLE) {
+                return byOne;
+            }
+            Map<Long, Competition> rest = new LinkedHashMap<>();
+            for (FootballMatch m : single.subList(MAX_SINGLE, single.size())) {
+                if (m.getCompetition() != null) {
+                    rest.putIfAbsent(m.getCompetition().getId(), m.getCompetition());
+                }
+            }
+            LocalDate today = LocalDate.now(time.zone());
+            sleep();
+            Result tail = syncAll(rest.values(), today.minusDays(1), today.plusDays(1));
+            List<Long> changed = new ArrayList<>(byOne.changed());
+            changed.addAll(tail.changed());
+            return new Result(byOne.competitions() + tail.competitions(),
+                    byOne.fetched() + tail.fetched(), byOne.created() + tail.created(),
+                    byOne.updated() + tail.updated(), byOne.skipped() + tail.skipped(), changed);
+        }
+        List<Long> playing = matches.findCompetitionsPlaying(from, now);
         if (playing.isEmpty()) {
             return NOTHING;
         }
@@ -169,6 +193,55 @@ public class MatchSyncService {
         return syncAll(byId.values(), from.minusDays(1), to.plusDays(1));
     }
 
+    /**
+     * Сколько идущих матчей спрашиваем поштучно за один заход. С паузой между запросами
+     * в 7 секунд это около минуты и не больше 9 запросов в минуту — лимит бесплатного
+     * тарифа 10. В вечер Лиги чемпионов одновременно идёт до 8–9 матчей.
+     */
+    static final int MAX_SINGLE = 9;
+
+    /** Идущие матчи по одному запросу на матч. */
+    private Result syncSingles(List<FootballMatch> list) {
+        Map<Long, Competition> comps = new LinkedHashMap<>();
+        Map<Long, Map<Long, FeedMapper.Mapped>> byCompetition = new LinkedHashMap<>();
+        int fetched = 0;
+        boolean first = true;
+        for (FootballMatch match : list) {
+            if (match.getCompetition() == null || match.getExternalId() == null) {
+                continue;
+            }
+            if (!first) {
+                sleep();
+            }
+            first = false;
+            FeedDtos.Match feed;
+            try {
+                feed = client.fetchMatch(match.getExternalId());
+            } catch (FootballDataClient.RateLimitException e) {
+                log.warn("football-data: лимит запросов, остальные матчи — в следующий заход");
+                break;
+            } catch (RuntimeException e) {
+                log.warn("Матч {}: не удалось обновить: {}", match.getId(), e.getMessage());
+                continue;
+            }
+            if (feed == null) {
+                continue;
+            }
+            fetched++;
+            Competition c = match.getCompetition();
+            comps.putIfAbsent(c.getId(), c);
+            FeedMapper.map(feed, time.zone()).ifPresent(x -> byCompetition
+                    .computeIfAbsent(c.getId(), k -> new LinkedHashMap<>())
+                    .put(x.externalId(), x));
+        }
+        Result total = new Result(0, 0, 0, 0, 0, List.of());
+        for (Map.Entry<Long, Map<Long, FeedMapper.Mapped>> e : byCompetition.entrySet()) {
+            total = total.plus(save(comps.get(e.getKey()), e.getValue(), 0));
+        }
+        return new Result(total.competitions(), fetched, total.created(), total.updated(),
+                total.skipped(), total.changed());
+    }
+
     private Result syncCompetition(Competition competition, LocalDate from, LocalDate to) {
         FeedDtos.Response response = client.fetchMatches(competition.getCode(), from, to);
         List<FeedDtos.Match> feed = response == null || response.matches() == null
@@ -178,8 +251,13 @@ public class MatchSyncService {
         for (FeedDtos.Match m : feed) {
             FeedMapper.map(m, time.zone()).ifPresent(x -> mapped.put(x.externalId(), x));
         }
+        return save(competition, mapped, feed.size());
+    }
+
+    /** Записывает разобранные матчи турнира: новые создаёт, известные обновляет. */
+    private Result save(Competition competition, Map<Long, FeedMapper.Mapped> mapped, int fetchedCount) {
         if (mapped.isEmpty()) {
-            return new Result(1, feed.size(), 0, 0, 0, List.of());
+            return new Result(1, fetchedCount, 0, 0, 0, List.of());
         }
 
         LocalDate windowFrom = time.currentWeek().minusWeeks(WEEKS_BACK);
@@ -236,7 +314,7 @@ public class MatchSyncService {
             return new int[]{created, updated, skipped};
         });
         int[] c = counts == null ? new int[]{0, 0, 0} : counts;
-        return new Result(1, feed.size(), c[0], c[1], c[2], changed);
+        return new Result(1, fetchedCount, c[0], c[1], c[2], changed);
     }
 
     private void sleep() {

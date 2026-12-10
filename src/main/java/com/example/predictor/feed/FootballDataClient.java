@@ -72,6 +72,29 @@ public class FootballDataClient {
                 .body(FeedDtos.Response.class);
     }
 
+    /**
+     * Один матч по его номеру у источника. Список турнира у football-data бывает отстаёт
+     * на часы (матч кончился, а там он ещё «запланирован»), а карточка матча свежая —
+     * поэтому идущие матчи спрашиваем по одному.
+     */
+    public FeedDtos.Match fetchMatch(long externalId) {
+        return http.get()
+                .uri(uriBuilder -> uriBuilder.path("/matches/{id}").build(externalId))
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, response) -> {
+                    int status = response.getStatusCode().value();
+                    if (status == 403) {
+                        throw new ForbiddenException("match " + externalId);
+                    }
+                    if (status == 429) {
+                        throw new RateLimitException();
+                    }
+                    throw new IllegalStateException(
+                            "football-data.org ответил " + status + " на матч " + externalId);
+                })
+                .body(FeedDtos.Match.class);
+    }
+
     /** Турнирная таблица: один запрос на турнир, заодно приносит форму команд. */
     public FeedDtos.StandingsResponse fetchStandings(String code) {
         return http.get()

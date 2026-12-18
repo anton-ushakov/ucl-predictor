@@ -39,9 +39,11 @@ public class JokerService {
     private final RoundMatches roundMatches;
     private final RoundJokerRepository jokers;
     private final AppTime time;
+    private final RoundHorizon horizon;
 
     public JokerService(GroupAccess access, RulesService rulesService, RoundMatches roundMatches,
-                        RoundJokerRepository jokers, AppTime time) {
+                        RoundJokerRepository jokers, AppTime time, RoundHorizon horizon) {
+        this.horizon = horizon;
         this.access = access;
         this.rulesService = rulesService;
         this.roundMatches = roundMatches;
@@ -82,6 +84,7 @@ public class JokerService {
         if (week.isAfter(time.lastRoundKey())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Этот тур ещё не открыт");
         }
+        horizon.require(user, ms, roundMatches.forRound(groupId, week), Instant.now());
         if (existing != null && !existing.getMatchId().equals(matchId)) {
             requireOpen(group, week, existing.getMatchId(),
                     "Матч с джокером уже закрыт: перенести его нельзя");

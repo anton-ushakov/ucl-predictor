@@ -36,6 +36,14 @@ public class RoundMatch {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    /**
+     * Матч положила подборка «Топ-матчи». Пока тур не открылся участникам и прогнозов на
+     * него нет, подборка может его заменить по свежей таблице; матчи, добавленные руками,
+     * не трогает никогда.
+     */
+    @Column(name = "auto_selected", nullable = false, updatable = false)
+    private boolean autoSelected = false;
+
     protected RoundMatch() {
     }
 
@@ -45,6 +53,18 @@ public class RoundMatch {
         this.matchId = matchId;
         this.addedBy = addedBy;
         this.createdAt = createdAt;
+    }
+
+    /** Матч, отобранный подборкой, а не руками. */
+    public static RoundMatch auto(Long groupId, LocalDate roundWeek, Long matchId, Long addedBy,
+                                  Instant createdAt) {
+        RoundMatch rm = new RoundMatch(groupId, roundWeek, matchId, addedBy, createdAt);
+        rm.autoSelected = true;
+        return rm;
+    }
+
+    public boolean isAutoSelected() {
+        return autoSelected;
     }
 
     /**

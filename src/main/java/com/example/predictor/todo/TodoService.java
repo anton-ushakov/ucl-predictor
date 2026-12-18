@@ -61,11 +61,14 @@ public class TodoService {
     private final MatchRepository matches;
     private final ShawarmaDebtRepository debts;
     private final AppTime time;
+    private final com.example.predictor.round.RoundHorizon horizon;
 
     public TodoService(GroupMemberRepository members, FriendGroupRepository groups,
                        RoundMatches roundMatches, RulesService rulesService,
                        PredictionRepository predictions, MatchRepository matches,
-                       ShawarmaDebtRepository debts, AppTime time) {
+                       ShawarmaDebtRepository debts, AppTime time,
+                       com.example.predictor.round.RoundHorizon horizon) {
+        this.horizon = horizon;
         this.members = members;
         this.groups = groups;
         this.roundMatches = roundMatches;
@@ -99,6 +102,11 @@ public class TodoService {
                     if (owner) {
                         setupItem(group, week, now, items);
                     }
+                    continue;
+                }
+                // тур за горизонтом участнику не виден — и в делах его нет
+                if (!horizon.seesAll(user, owner)
+                        && !com.example.predictor.round.RoundHorizon.openToMembers(weekMatches, now)) {
                     continue;
                 }
                 predictItem(group, week, weekMatches, predicted, now, items);

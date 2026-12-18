@@ -69,6 +69,7 @@ public class RoundService {
     private final GroupMemberRepository members;
     private final AppUserRepository users;
     private final AppTime time;
+    private final RoundHorizon horizon;
     private final ScoreDecisionService decisionService;
     private final RoundMatches roundMatches;
     private final TeamNamesService teamNames;
@@ -94,7 +95,9 @@ public class RoundService {
                         com.example.predictor.repository.HeadToHeadRepository headToHead,
                         com.example.predictor.feed.TeamFormService teamForm,
                         SeasonService seasons,
-                        com.example.predictor.repository.GroupSeasonRepository seasonRepository) {
+                        com.example.predictor.repository.GroupSeasonRepository seasonRepository,
+                        RoundHorizon horizon) {
+        this.horizon = horizon;
         this.seasonRepository = seasonRepository;
         this.seasons = seasons;
         this.teamForm = teamForm;
@@ -185,9 +188,14 @@ public class RoundService {
         // а владельцу в самом туре видно, чтобы было что вернуть в зачёт.
         Set<Long> cancelledMatches = roundMatches.cancelledInRange(groupId, from, keysTo);
 
+        // туры дальше недели участникам не показываем: состав ещё может перемениться
+        boolean seesAll = horizon.seesAll(user, ms);
         List<RoundSummary> list = new ArrayList<>();
         for (Map.Entry<LocalDate, List<FootballMatch>> e : byWeek.entrySet()) {
             LocalDate week = e.getKey();
+            if (!seesAll && !RoundHorizon.openToMembers(e.getValue(), now)) {
+                continue;
+            }
             Rules rules = rulesService.rulesFor(group, week);
             List<FootballMatch> counting = new ArrayList<>(e.getValue());
             counting.removeIf(m -> cancelledMatches.contains(m.getId()));
@@ -360,6 +368,7 @@ public class RoundService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,
                     "В этом туре пока нет матчей: владелец группы ещё не выбрал их");
         }
+        horizon.require(user, ms, weekMatches, Instant.now());
 
         // Аннулированные матчи в баллы не идут. Владельцу они остаются на экране с
         // пометкой — ему их возвращать в зачёт; остальным матча в туре просто нет, иначе
@@ -951,6 +960,9 @@ public class RoundService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,
                     "В этом туре пока нет матчей: владелец группы ещё не выбрал их");
         }
+        // загадывать за горизонтом может только тот, кто его видит; за участника
+        // вносит владелец — проверяется тот, кто вносит
+        horizon.require(actor, ms, weekMatches, Instant.now());
 
         // Фиксация правил и сохранение идут в одной транзакции: если проверка ниже не пройдёт,
         // откатится и фиксация.

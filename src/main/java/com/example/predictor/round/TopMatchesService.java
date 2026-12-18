@@ -95,14 +95,17 @@ public class TopMatchesService {
     private final RulesService rulesService;
     private final AppTime time;
     private final com.example.predictor.notify.TopMatchesAlerts alerts;
+    private final com.example.predictor.repository.PredictionRepository predictions;
 
     public TopMatchesService(FriendGroupRepository groups, GroupMemberRepository members,
                              CompetitionRepository competitions, MatchRepository matches,
                              StandingRowRepository standings, RoundMatchRepository selection,
                              AutoRounds autoRounds, RoundMatches roundMatches,
                              RulesService rulesService, AppTime time,
-                             com.example.predictor.notify.TopMatchesAlerts alerts) {
+                             com.example.predictor.notify.TopMatchesAlerts alerts,
+                             com.example.predictor.repository.PredictionRepository predictions) {
         this.alerts = alerts;
+        this.predictions = predictions;
         this.roundMatches = roundMatches;
         this.groups = groups;
         this.members = members;
@@ -222,11 +225,18 @@ public class TopMatchesService {
             // одних прогноз на него есть, у других его не было и быть не могло. Теперь
             // матч остаётся в стороне, а владелец решает сам.
             boolean closed = autoRounds.started(group.getId(), round.getRoundKey(), now);
+            List<Pick> wanted = bundle.picks(minMatches);
+            List<RoundMatch> rows = selection.findByGroupIdAndRoundWeek(group.getId(),
+                    round.getRoundKey());
+            if (!closed && rebuildable(group.getId(), round.getRoundKey(), now)) {
+                added += rebuild(group, round, wanted, rows, ownerId, now);
+                continue;
+            }
             // Сколько матчей каждого чемпионата в туре уже есть и сколько их там должно
             // быть. Подборка пересобирается каждые полчаса, и таблицы за это время
             // меняются: вчера лучшей парой Испании была одна, сегодня другая. Прежние
-            // матчи из тура не убираются — на них уже загадывают, — поэтому без счёта по
-            // чемпионатам тур только разрастается: было 15, стало 17.
+            // матчи из тура открытого тура не убираются — на них уже загадывают, — поэтому
+            // без счёта по чемпионатам тур только разрастается: было 15, стало 17.
             Map<Long, Integer> have = new HashMap<>();
             for (FootballMatch m : roundMatches.forRound(group.getId(), round.getRoundKey())) {
                 if (m.getCompetition() != null) {
@@ -234,13 +244,13 @@ public class TopMatchesService {
                 }
             }
             Map<Long, Integer> want = new HashMap<>();
-            for (Pick pick : bundle.picks(minMatches)) {
+            for (Pick pick : wanted) {
                 Competition c = pick.match().getCompetition();
                 if (c != null) {
                     want.merge(c.getId(), 1, Integer::sum);
                 }
             }
-            for (Pick pick : bundle.picks(minMatches)) {
+            for (Pick pick : wanted) {
                 FootballMatch m = pick.match();
                 if (selection.findByGroupIdAndMatchId(group.getId(), m.getId()).isPresent()) {
                     continue;
@@ -251,9 +261,7 @@ public class TopMatchesService {
                     // от этого чемпионата в туре уже столько матчей, сколько нужно
                     continue;
                 }
-                Instant lockAt = rulesService.rulesFor(group, round.getRoundKey())
-                        .lockAt(m.getKickoffAt());
-                if (RevealPolicy.locked(now, lockAt, m.getStatus())) {
+                if (lockedNow(group, round, m, now)) {
                     continue;
                 }
                 if (closed) {
@@ -261,7 +269,7 @@ public class TopMatchesService {
                             m.getHomeTeam() + " — " + m.getAwayTeam(), now);
                     continue;
                 }
-                selection.save(new RoundMatch(group.getId(), round.getRoundKey(), m.getId(),
+                selection.save(RoundMatch.auto(group.getId(), round.getRoundKey(), m.getId(),
                         ownerId, now));
                 if (competitionId != null) {
                     have.merge(competitionId, 1, Integer::sum);
@@ -270,6 +278,70 @@ public class TopMatchesService {
             }
         }
         return added;
+    }
+
+    /**
+     * Можно ли ещё пересобрать состав тура по свежей таблице.
+     *
+     * Можно, пока тур не открылся участникам (до первого матча больше недели) и пока на
+     * него никто не загадал: владелец и администратор видят тур раньше всех и могут
+     * сделать прогноз заранее — с этой минуты состав замораживается, как у открытого.
+     */
+    private boolean rebuildable(Long groupId, LocalDate roundKey, Instant now) {
+        List<FootballMatch> current = roundMatches.forRound(groupId, roundKey);
+        if (!current.isEmpty() && RoundHorizon.openToMembers(current, now)) {
+            return false;
+        }
+        return predictions.findForRound(groupId, roundKey).isEmpty();
+    }
+
+    /**
+     * Приводит тур к нынешней подборке: матчи подборки, которые из неё выпали, убирает,
+     * недостающие добавляет. Матчи, добавленные руками, и аннулированные владельцем
+     * остаются как есть. Так тур, собранный за месяц по старой таблице, к открытию
+     * выглядит так, будто его собрали сегодня, и лишних «добавленных до восьми» матчей,
+     * набежавших, пока не все чемпионаты были загружены, в нём не остаётся.
+     */
+    private int rebuild(FriendGroup group, GroupRound round, List<Pick> wanted,
+                        List<RoundMatch> rows, Long ownerId, Instant now) {
+        java.util.Set<Long> wantedIds = new java.util.HashSet<>();
+        for (Pick pick : wanted) {
+            wantedIds.add(pick.match().getId());
+        }
+        int removed = 0;
+        java.util.Set<Long> present = new java.util.HashSet<>();
+        for (RoundMatch row : rows) {
+            if (row.isAutoSelected() && !row.isCancelled() && !wantedIds.contains(row.getMatchId())) {
+                selection.delete(row);
+                removed++;
+            } else {
+                present.add(row.getMatchId());
+            }
+        }
+        int added = 0;
+        for (Pick pick : wanted) {
+            FootballMatch m = pick.match();
+            if (present.contains(m.getId())
+                    || selection.findByGroupIdAndMatchId(group.getId(), m.getId()).isPresent()) {
+                continue;
+            }
+            if (lockedNow(group, round, m, now)) {
+                continue;
+            }
+            selection.save(RoundMatch.auto(group.getId(), round.getRoundKey(), m.getId(),
+                    ownerId, now));
+            added++;
+        }
+        if (removed > 0 || added > 0) {
+            log.info("Топ-матчи группы {}: тур {} пересобран по свежей таблице — убрано {}, добавлено {}",
+                    group.getId(), round.getRoundKey(), removed, added);
+        }
+        return added;
+    }
+
+    private boolean lockedNow(FriendGroup group, GroupRound round, FootballMatch m, Instant now) {
+        Instant lockAt = rulesService.rulesFor(group, round.getRoundKey()).lockAt(m.getKickoffAt());
+        return RevealPolicy.locked(now, lockAt, m.getStatus());
     }
 
     /**

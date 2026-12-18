@@ -220,7 +220,13 @@ public final class RoundDtos {
                                 * счётчик тура их не считает, и остальным участникам их не
                                 * видно вовсе — число приходит только владельцу.
                                 */
-                               int cancelledMatches) {
+                               int cancelledMatches,
+                               /**
+                                * Тур ещё закрыт для участников: когда они его увидят. Приходит
+                                * только владельцу и администратору — остальным такой тур не
+                                * показывается вовсе. null — тур уже открыт.
+                                */
+                               Instant opensForMembers) {
     }
 
     public record Entry(@NotNull Long matchId,

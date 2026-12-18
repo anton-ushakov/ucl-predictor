@@ -297,7 +297,9 @@ public class RoundService {
                     outOfByRound.getOrDefault(week, 0), started2,
                     cancelled.contains(week), ms.isOwner(),
                     // число аннулированных знает только владелец: остальным этих матчей нет
-                    ms.isOwner() ? cancelledHere : 0));
+                    ms.isOwner() ? cancelledHere : 0,
+                    RoundHorizon.openToMembers(e.getValue(), now)
+                            ? null : RoundHorizon.opensAt(e.getValue())));
         }
 
         // Пустые туры показываются только тому, кто собирает состав: ему нужно место, куда
@@ -324,7 +326,7 @@ public class RoundService {
                             friendly.contains(week), List.of(), null,
                             Seasons.of(week, groupSeasons),
                             outOfByRound.getOrDefault(week, 0), 0,
-                            cancelled.contains(week), ms.isOwner(), 0));
+                            cancelled.contains(week), ms.isOwner(), 0, null));
                 }
             }
         }

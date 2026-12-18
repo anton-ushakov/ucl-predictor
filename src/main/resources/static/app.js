@@ -306,6 +306,7 @@ async function showRounds() {
         r.winner ? `победитель: ${r.winner}` : null,
         r.friendly ? "товарищеский" : null,
       ].filter(Boolean).map(esc).join(" · ")}</div>
+      ${r.opensForMembers ? `<div class="small">Участники увидят тур с ${esc(fmt(r.opensForMembers, { day: "numeric", month: "short" }))}, ${esc(time(r.opensForMembers))}</div>` : ""}
     </a>`;
   const push = await pushState().catch(() => "unsupported");
   const pushNote = push === "off" && !localStorage.getItem("pushAsked")
